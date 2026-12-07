@@ -1,0 +1,8 @@
+# 保证 Shell 脚本、Dockerfile、YAML 与文档在跨平台检出时保持 LF 换行符
+* text=auto
+*.sh text eol=lf
+Dockerfile text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+.env.example text eol=lf
+*.md text eol=lf

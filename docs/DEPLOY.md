@@ -19,16 +19,48 @@ docker compose version
 
 ---
 
-## 2. 快速部署（推荐：GHCR 预构建镜像）
+## 2. 方式一：一键脚本部署（推荐）
 
-### 2.1 获取部署文件
+无需手动克隆仓库，直接使用 [install.sh](../install.sh) 即可完成环境检测（Docker / Compose v2 / `gh` 登录态 / Git 凭据）、目录初始化、镜像拉取与 `agent-runner` 全局命令安装：
+
+```bash
+# 安装全栈版（默认 :latest）
+curl -fsSL https://raw.githubusercontent.com/chillln2026/agent-runner/main/install.sh | bash
+
+# 安装极简版（:slim）
+curl -fsSL https://raw.githubusercontent.com/chillln2026/agent-runner/main/install.sh | bash -s -- --slim
+
+# 自动化静默安装（跳过交互提示）
+curl -fsSL https://raw.githubusercontent.com/chillln2026/agent-runner/main/install.sh | bash -s -- -y
+```
+
+安装完成后，配置文件位于 `~/.agent-runner/.env`，持久化登录态位于 `~/agent-docker/{codex,gemini}`，可在任意项目目录下执行：
+
+```bash
+agent-runner codex                # 在当前目录启动 Codex CLI（支持透传参数）
+agent-runner agy                  # 在当前目录启动 Antigravity CLI（支持透传参数）
+agent-runner shell                # 进入容器 Bash
+agent-runner doctor               # 体检：检测 Docker、Daemon、Compose、gh 登录态与挂载路径
+agent-runner update               # 更新脚本、Compose 配置并拉取最新镜像
+agent-runner update --slim        # 切换为 slim 版并更新
+agent-runner uninstall            # 交互式卸载（默认保留持久化登录态）
+agent-runner uninstall --purge -y # 彻底卸载（含缓存卷、本地镜像与持久化数据）
+```
+
+> **Linux 自动装 Docker 说明**：若脚本检测到宿主机未安装 Docker，会自动询问是否通过官方 `https://get.docker.com` 安装并启动服务；若检测到宿主机已安装 `gh` 但未登录，也会引导执行 `gh auth login`。
+
+---
+
+## 3. 方式二：手动克隆 + Docker Compose 部署
+
+### 3.1 获取部署文件
 
 ```bash
 git clone https://github.com/chillln2026/agent-runner.git
 cd agent-runner
 ```
 
-### 2.2 创建配置文件
+### 3.2 创建配置文件
 
 ```bash
 cp .env.example .env
@@ -39,7 +71,7 @@ cp .env.example .env
 - **轻量场景**：若不需要 Go/Rust 工具链，可将 `AGENT_IMAGE` 改为 `ghcr.io/chillln2026/agent-runner:slim`。
 - **代理场景**：如需经由宿主机代理访问模型 API，取消注释 `HTTP_PROXY` / `HTTPS_PROXY` 并填写宿主机代理端口（容器已通过 `host.docker.internal:host-gateway` 映射宿主机）。
 
-### 2.3 初始化宿主机挂载路径（重要）
+### 3.3 初始化宿主机挂载路径（重要）
 
 [docker-compose.yml](../docker-compose.yml) 会挂载以下宿主机路径用于持久化登录态与 Git/GH 凭据。**在首次启动前必须先确保对应目录和文件已存在**，否则 Docker 会将不存在的文件路径自动创建为**空目录**，导致 `git` 读取配置失败：
 
@@ -61,7 +93,7 @@ touch "${HOST_HOME}/.gitconfig" "${HOST_HOME}/.git-credentials"
 > - `.gitconfig`、`.git-credentials` 与 `.config/gh` 均以只读（`:ro`）方式挂载进容器，防止 Agent 意外改写宿主机凭据。
 > - `codex` 与 `agy` 服务默认分别使用 `--sandbox danger-full-access` 和 `--dangerously-skip-permissions`，由容器层提供隔离边界。请仅挂载你授权给 Agent 操作的 `WORKSPACE_DIR`。
 
-### 2.4 拉取镜像并运行
+### 3.4 拉取镜像并运行
 
 ```bash
 # 拉取最新镜像
@@ -85,7 +117,7 @@ echo "$GH_PAT" | docker login ghcr.io -u <github-username> --password-stdin
 
 ---
 
-## 3. 配置便捷命令（可选）
+## 4. 配置便捷命令（可选）
 
 可将常用启动方式写入 `~/.bashrc` 或 `~/.zshrc`，在任意代码仓库目录内直接执行：
 
@@ -101,7 +133,7 @@ alias agent-sh='WORKSPACE_DIR="$PWD" docker compose -f "$AGENT_RUNNER_COMPOSE" r
 
 ---
 
-## 4. 本地自行构建部署
+## 5. 本地自行构建部署
 
 如果修改了 [Dockerfile](../Dockerfile) 或希望离线/内网构建：
 
@@ -121,7 +153,7 @@ AGENT_IMAGE=agent-runner:full
 
 ---
 
-## 5. 缓存卷与日常运维
+## 6. 缓存卷与日常运维
 
 Compose 默认为各语言包管理器配置了持久化 Named Volumes，避免每次启动容器重复下载依赖：
 
@@ -150,7 +182,7 @@ docker compose down -v
 
 ---
 
-## 6. CI/CD 自动构建说明
+## 7. CI/CD 自动构建说明
 
 流水线定义位于 [.github/workflows/build.yml](../.github/workflows/build.yml)：
 
