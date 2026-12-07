@@ -1,0 +1,170 @@
+# Agent Runner 部署与运维文档
+
+本文档说明如何在 Linux / macOS 服务器或本地开发机上部署和运行 `agent-runner`，以及如何配置 CI/CD 自动构建。
+
+---
+
+## 1. 环境要求
+
+- **Docker Engine** `>= 24.0`
+- **Docker Compose** `v2.20+`（需支持 `env_file.required: false` 与 `host-gateway`）
+- **系统架构**：`linux/amd64` 或 `linux/arm64`（镜像已内置双架构 Manifest，拉取时自动匹配）
+
+验证环境：
+
+```bash
+docker --version
+docker compose version
+```
+
+---
+
+## 2. 快速部署（推荐：GHCR 预构建镜像）
+
+### 2.1 获取部署文件
+
+```bash
+git clone https://github.com/chillln2026/agent-runner.git
+cd agent-runner
+```
+
+### 2.2 创建配置文件
+
+```bash
+cp .env.example .env
+```
+
+根据宿主机环境编辑 `.env`：
+- **普通非 root 用户**：将 `HOST_HOME` 改为 `$HOME`（如 `/home/ubuntu`），将 `AGENT_DATA_DIR` 改为可写目录（如 `/home/ubuntu/agent-docker`）。
+- **轻量场景**：若不需要 Go/Rust 工具链，可将 `AGENT_IMAGE` 改为 `ghcr.io/chillln2026/agent-runner:slim`。
+- **代理场景**：如需经由宿主机代理访问模型 API，取消注释 `HTTP_PROXY` / `HTTPS_PROXY` 并填写宿主机代理端口（容器已通过 `host.docker.internal:host-gateway` 映射宿主机）。
+
+### 2.3 初始化宿主机挂载路径（重要）
+
+[docker-compose.yml](../docker-compose.yml) 会挂载以下宿主机路径用于持久化登录态与 Git/GH 凭据。**在首次启动前必须先确保对应目录和文件已存在**，否则 Docker 会将不存在的文件路径自动创建为**空目录**，导致 `git` 读取配置失败：
+
+```bash
+# 加载 .env 中的路径变量（或使用默认值）
+set -a && source .env && set +a
+AGENT_DATA_DIR="${AGENT_DATA_DIR:-/root/agent-docker}"
+HOST_HOME="${HOST_HOME:-/root}"
+
+# 1. 创建 Agent 持久化目录
+mkdir -p "${AGENT_DATA_DIR}/codex" "${AGENT_DATA_DIR}/gemini"
+
+# 2. 创建 Git / GitHub CLI 配置占位（若尚未存在）
+mkdir -p "${HOST_HOME}/.config/gh"
+touch "${HOST_HOME}/.gitconfig" "${HOST_HOME}/.git-credentials"
+```
+
+> **安全提示**：
+> - `.gitconfig`、`.git-credentials` 与 `.config/gh` 均以只读（`:ro`）方式挂载进容器，防止 Agent 意外改写宿主机凭据。
+> - `codex` 与 `agy` 服务默认分别使用 `--sandbox danger-full-access` 和 `--dangerously-skip-permissions`，由容器层提供隔离边界。请仅挂载你授权给 Agent 操作的 `WORKSPACE_DIR`。
+
+### 2.4 拉取镜像并运行
+
+```bash
+# 拉取最新镜像
+docker compose pull
+
+# 启动 OpenAI Codex（针对指定项目目录）
+WORKSPACE_DIR=/path/to/your-project docker compose run --rm codex
+
+# 启动 Antigravity CLI（针对指定项目目录）
+WORKSPACE_DIR=/path/to/your-project docker compose run --rm agy
+
+# 进入交互式 Bash（用于调试、查看版本或同时调用多个工具）
+WORKSPACE_DIR=/path/to/your-project docker compose run --rm shell
+```
+
+若 GHCR 仓库为私有包，需先使用带有 `read:packages` 权限的 PAT 登录：
+
+```bash
+echo "$GH_PAT" | docker login ghcr.io -u <github-username> --password-stdin
+```
+
+---
+
+## 3. 配置便捷命令（可选）
+
+可将常用启动方式写入 `~/.bashrc` 或 `~/.zshrc`，在任意代码仓库目录内直接执行：
+
+```bash
+export AGENT_RUNNER_COMPOSE="/path/to/agent-runner/docker-compose.yml"
+
+alias agent-codex='WORKSPACE_DIR="$PWD" docker compose -f "$AGENT_RUNNER_COMPOSE" run --rm codex'
+alias agent-agy='WORKSPACE_DIR="$PWD" docker compose -f "$AGENT_RUNNER_COMPOSE" run --rm agy'
+alias agent-sh='WORKSPACE_DIR="$PWD" docker compose -f "$AGENT_RUNNER_COMPOSE" run --rm shell'
+```
+
+配置完成后，进入任意项目目录直接运行 `agent-codex` 或 `agent-agy` 即可。
+
+---
+
+## 4. 本地自行构建部署
+
+如果修改了 [Dockerfile](../Dockerfile) 或希望离线/内网构建：
+
+```bash
+# 构建极简版
+docker build --target slim -t agent-runner:slim .
+
+# 构建全栈版
+docker build --target full -t agent-runner:full .
+```
+
+构建完成后，在 `.env` 中将 `AGENT_IMAGE` 改为本地标签即可通过 Compose 启动：
+
+```dotenv
+AGENT_IMAGE=agent-runner:full
+```
+
+---
+
+## 5. 缓存卷与日常运维
+
+Compose 默认为各语言包管理器配置了持久化 Named Volumes，避免每次启动容器重复下载依赖：
+
+| Volume 名称 | 容器挂载路径 | 用途 |
+| :--- | :--- | :--- |
+| `go-pkg-cache` | `/go/pkg/mod` | Go module 缓存 |
+| `go-build-cache` | `/root/.cache/go-build` | Go 编译缓存 |
+| `cargo-registry` | `/usr/local/cargo/registry` | Rust Cargo crates 缓存 |
+| `cargo-git` | `/usr/local/cargo/git` | Rust Cargo git 依赖缓存 |
+| `npm-cache` | `/root/.npm` | npm 缓存 |
+| `bun-cache` | `/root/.bun/install/cache` | Bun 包缓存 |
+| `uv-cache` | `/root/.cache/uv` | uv 及托管 Python 运行时缓存 |
+
+常用运维操作：
+
+```bash
+# 升级到最新构建镜像
+docker compose pull
+
+# 查看缓存卷占用空间
+docker system df -v | grep -E "VOLUME NAME|cache|cargo"
+
+# 清理所有缓存卷（不影响宿主机代码与 Agent 登录态）
+docker compose down -v
+```
+
+---
+
+## 6. CI/CD 自动构建说明
+
+流水线定义位于 [.github/workflows/build.yml](../.github/workflows/build.yml)：
+
+1. **触发机制**：
+   - `push` 到 `main`（变更 `Dockerfile` 或 workflow 时）：增量缓存构建 → 冒烟测试 → 推送多架构镜像。
+   - `pull_request` 到 `main`：仅执行双架构构建与冒烟测试，不推送镜像。
+   - `schedule`（每周日 UTC 00:00）：自动无缓存重建，拉取最新工具链并验证通过后更新标签。
+   - `workflow_dispatch`：支持在 GitHub Actions 页面手动触发，并可选择是否勾选 `no_cache`。
+2. **镜像标签策略**：
+   - `ghcr.io/<owner>/agent-runner:slim`
+   - `ghcr.io/<owner>/agent-runner:full`
+   - `ghcr.io/<owner>/agent-runner:latest`（指向 `full`）
+3. **注意事项**：
+   - `arm64` 构建使用 GitHub 托管的 `ubuntu-24.04-arm` Runner（公开仓库免费；若切换为私有仓库请确认组织/账号 Runner 权限与计费配额）。
+   - 镜像已注入 `org.opencontainers.image.source` 标签，首次推送后会自动关联至本 GitHub 仓库的 Packages 页面；如需公开拉取，请在 GitHub Package Settings 中将包可见性设为 `Public`。
+   - 随着每周定时重建，GHCR 会累积历史无标签（untagged）镜像版本，建议定期在 Packages 页面或配合清理工作流删除过期未打标版本。
+
