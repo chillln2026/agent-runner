@@ -43,7 +43,47 @@ ok()   { printf "%b[ OK ]%b %s\n" "$C_GREEN" "$C_RESET" "$*"; }
 warn() { printf "%b[WARN]%b %s\n" "$C_YELLOW" "$C_RESET" "$*"; }
 err()  { printf "%b[ERR ]%b %s\n" "$C_RED" "$C_RESET" "$*" >&2; }
 
-# ---------- 交互确认（兼容 curl | bash） ----------
+# ---------- 交互输入与确认（兼容 curl | bash） ----------
+can_open_tty() {
+  ( exec < /dev/tty ) 2>/dev/null
+}
+
+has_tty() {
+  [ -t 0 ] || can_open_tty
+}
+
+read_input() {
+  local prompt="$1"
+  local __var_name="$2"
+  local val=""
+
+  if [ -t 0 ]; then
+    if ! read -r -p "$prompt" val; then
+      printf -v "$__var_name" ''
+      return 1
+    fi
+  elif can_open_tty; then
+    if ! read -r -p "$prompt" val < /dev/tty; then
+      printf -v "$__var_name" ''
+      return 1
+    fi
+  else
+    if ! read -r -p "$prompt" val; then
+      printf -v "$__var_name" ''
+      return 1
+    fi
+  fi
+  val="${val%$'\r'}"
+  printf -v "$__var_name" '%s' "$val"
+  return 0
+}
+
+pause_menu() {
+  local _dummy=""
+  printf "\n"
+  read_input "按回车键返回菜单..." _dummy || true
+}
+
 confirm() {
   local prompt="$1"
   local default="${2:-N}"
@@ -53,10 +93,8 @@ confirm() {
     return 0
   fi
 
-  if [ -t 0 ]; then
-    read -r -p "$prompt " reply || reply=""
-  elif [ -r /dev/tty ]; then
-    read -r -p "$prompt " reply < /dev/tty || reply=""
+  if has_tty; then
+    read_input "${prompt} " reply || reply=""
   else
     reply="$default"
   fi
@@ -252,7 +290,16 @@ check_git_and_gh() {
   for f in "${host_home}/.gitconfig" "${host_home}/.git-credentials"; do
     if [ -d "$f" ]; then
       warn "检测到 ${f} 是一个目录而非文件（通常由 Docker 挂载空路径自动生成），会导致容器内 Git 报错！"
-      info "修复建议：rmdir \"${f}\" && touch \"${f}\""
+      if [ "$interactive_fix" = "true" ] && [ -z "$(ls -A "$f" 2>/dev/null)" ]; then
+        if confirm "检测到 ${f} 为空目录，是否自动修复为占位文件？[Y/n]" "Y"; then
+          rmdir "$f" && touch "$f"
+          ok "已自动修复为文件：${f}"
+        else
+          info "手动修复命令：rmdir \"${f}\" && touch \"${f}\""
+        fi
+      else
+        info "修复建议：rmdir \"${f}\" && touch \"${f}\""
+      fi
     elif [ -f "$f" ]; then
       ok "Git 配置文件就绪：${f}"
     else
@@ -271,7 +318,7 @@ check_git_and_gh() {
       ok "宿主机 gh 已登录（容器将自动只读复用 ${host_home}/.config/gh）。"
     else
       warn "宿主机已安装 gh，但尚未登录。"
-      if [ "$interactive_fix" = "true" ] && { [ -t 0 ] || [ -r /dev/tty ]; }; then
+      if [ "$interactive_fix" = "true" ] && has_tty; then
         if confirm "是否现在执行 gh auth login 登录 GitHub？[y/N]" "N"; then
           if [ -t 0 ]; then
             gh auth login || warn "gh 登录未完成，可稍后自行执行 gh auth login。"
@@ -532,7 +579,131 @@ cmd_run_service() {
     return 1
   fi
 
-  WORKSPACE_DIR="${WORKSPACE_DIR:-$PWD}" compose_exec run --rm "$service" "$@"
+  if [ -t 0 ]; then
+    WORKSPACE_DIR="${WORKSPACE_DIR:-$PWD}" compose_exec run --rm "$service" "$@"
+  elif can_open_tty; then
+    WORKSPACE_DIR="${WORKSPACE_DIR:-$PWD}" compose_exec run --rm "$service" "$@" < /dev/tty
+  else
+    WORKSPACE_DIR="${WORKSPACE_DIR:-$PWD}" compose_exec run --rm -T "$service" "$@"
+  fi
+}
+
+cmd_config() {
+  local env_file="${INSTALL_DIR}/.env"
+  if [ ! -f "$env_file" ]; then
+    warn "尚未找到配置文件：${env_file}，请先执行安装。"
+    return 1
+  fi
+
+  local editor="${EDITOR:-}"
+  if [ -z "$editor" ]; then
+    if command -v nano >/dev/null 2>&1; then
+      editor="nano"
+    elif command -v vi >/dev/null 2>&1; then
+      editor="vi"
+    fi
+  fi
+
+  if [ -n "$editor" ] && has_tty; then
+    info "使用 ${editor} 编辑配置：${env_file}"
+    if [ -t 0 ]; then
+      "$editor" "$env_file"
+    else
+      "$editor" "$env_file" < /dev/tty > /dev/tty
+    fi
+  else
+    info "配置文件路径：${env_file}"
+    cat "$env_file"
+  fi
+}
+
+cmd_menu() {
+  while true; do
+    local status_text="未安装"
+    if [ -f "${INSTALL_DIR}/docker-compose.yml" ] && [ -f "${INSTALL_DIR}/.env" ]; then
+      local cur_image
+      cur_image="$(load_env_var AGENT_IMAGE "${IMAGE_REPO}:latest")"
+      status_text="已安装（镜像：${cur_image}）"
+    fi
+
+    printf "\n%b========================================%b\n" "$C_BLUE" "$C_RESET"
+    printf "%b        Agent Runner 管理菜单           %b\n" "$C_BLUE" "$C_RESET"
+    printf "%b========================================%b\n" "$C_BLUE" "$C_RESET"
+    printf "  当前状态：%s\n" "$status_text"
+    printf "  当前目录：%s\n" "$PWD"
+    printf "%b----------------------------------------%b\n" "$C_DIM" "$C_RESET"
+    printf "  1) 安装 Agent Runner（全栈版 :latest）\n"
+    printf "  2) 安装 Agent Runner（极简版 :slim）\n"
+    printf "  3) 更新脚本配置与最新镜像\n"
+    printf "  4) 环境诊断（Docker / gh / Git）\n"
+    printf "  5) 启动 OpenAI Codex CLI（当前目录）\n"
+    printf "  6) 启动 Antigravity CLI（当前目录）\n"
+    printf "  7) 进入容器 Bash 终端（当前目录）\n"
+    printf "  8) 查看 / 编辑配置（.env）\n"
+    printf "  9) 卸载 Agent Runner\n"
+    printf "  0) 退出\n"
+    printf "%b----------------------------------------%b\n" "$C_DIM" "$C_RESET"
+
+    local choice=""
+    if ! read_input "请输入选项 [0-9]: " choice; then
+      printf "\n"
+      info "输入已结束，退出菜单。"
+      break
+    fi
+    printf "\n"
+
+    case "$choice" in
+      1)
+        IMAGE_VARIANT="full"
+        cmd_install || true
+        pause_menu
+        ;;
+      2)
+        IMAGE_VARIANT="slim"
+        cmd_install || true
+        pause_menu
+        ;;
+      3)
+        IMAGE_VARIANT=""
+        cmd_update || true
+        pause_menu
+        ;;
+      4)
+        cmd_doctor || true
+        pause_menu
+        ;;
+      5)
+        cmd_run_service "codex" || true
+        break
+        ;;
+      6)
+        cmd_run_service "agy" || true
+        break
+        ;;
+      7)
+        cmd_run_service "shell" || true
+        break
+        ;;
+      8)
+        cmd_config || true
+        pause_menu
+        ;;
+      9)
+        PURGE_MODE=false
+        cmd_uninstall || true
+        pause_menu
+        ;;
+      0|q|Q)
+        info "已退出。"
+        break
+        ;;
+      "")
+        ;;
+      *)
+        warn "无效选项：${choice}，请输入 0-9。"
+        ;;
+    esac
+  done
 }
 
 usage() {
@@ -540,13 +711,15 @@ usage() {
 Agent Runner 管理与运行工具
 
 用法：
-  agent-runner <命令> [选项]
+  agent-runner [命令] [选项]       # 不带参数时打开交互式管理菜单
 
 命令：
+  menu                           打开交互式管理菜单
   install [--slim|--full] [-y]   检测环境、拉取镜像并安装 CLI（默认全栈版 :latest）
   update  [--slim|--full]        更新脚本配置并拉取最新镜像
   uninstall [--purge] [-y]       卸载 CLI 与配置（--purge 同时清理缓存卷与镜像）
   doctor                         诊断 Docker、Compose、gh 登录态与 Git 凭据
+  config                         查看或编辑配置文件（~/.agent-runner/.env）
   codex [args...]                在当前目录启动 OpenAI Codex CLI 容器
   agy   [args...]                在当前目录启动 Antigravity CLI 容器
   shell [args...]                在当前目录进入交互式 Bash 容器
@@ -562,11 +735,11 @@ EOF
 }
 
 main() {
-  local cmd="install"
+  local cmd=""
 
   if [ $# -gt 0 ]; then
     case "$1" in
-      install|update|uninstall|doctor|codex|agy|shell|help|-h|--help)
+      menu|install|update|uninstall|doctor|config|codex|agy|shell|help|-h|--help)
         cmd="$1"
         shift
         ;;
@@ -596,11 +769,22 @@ main() {
     shift
   done
 
+  # 未指定子命令时：若处于交互终端且未指定直接安装参数，打开交互式菜单；否则默认执行安装
+  if [ -z "$cmd" ]; then
+    if [ "$ASSUME_YES" = "false" ] && [ -z "$IMAGE_VARIANT" ] && has_tty; then
+      cmd="menu"
+    else
+      cmd="install"
+    fi
+  fi
+
   case "$cmd" in
+    menu)      cmd_menu ;;
     install)   cmd_install ;;
     update)    cmd_update ;;
     uninstall) cmd_uninstall ;;
     doctor)    cmd_doctor ;;
+    config)    cmd_config ;;
     help|-h|--help) usage ;;
   esac
 }

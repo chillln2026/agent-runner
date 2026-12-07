@@ -21,13 +21,14 @@ docker compose version
 
 ## 2. 方式一：一键脚本部署（推荐）
 
-无需手动克隆仓库，直接使用 [install.sh](../install.sh) 即可完成环境检测（Docker / Compose v2 / `gh` 登录态 / Git 凭据）、目录初始化、镜像拉取与 `agent-runner` 全局命令安装：
+无需手动克隆仓库，直接运行 [install.sh](../install.sh) 即可打开交互式中文管理菜单，自动检测环境（Docker / Compose v2 / `gh` 登录态 / Git 凭据，并可自动修复误创建的空目录）、初始化挂载路径、拉取镜像并注册全局 `agent-runner` 命令：
 
 ```bash
-# 安装全栈版（默认 :latest）
+# 打开交互式管理菜单（安装 / 更新 / 诊断 / 启动 / 卸载）
 curl -fsSL https://raw.githubusercontent.com/chillln2026/agent-runner/main/install.sh | bash
 
-# 安装极简版（:slim）
+# 跳过菜单直接安装全栈版（:latest）或极简版（:slim）
+curl -fsSL https://raw.githubusercontent.com/chillln2026/agent-runner/main/install.sh | bash -s -- install
 curl -fsSL https://raw.githubusercontent.com/chillln2026/agent-runner/main/install.sh | bash -s -- --slim
 
 # 自动化静默安装（跳过交互提示）
@@ -37,10 +38,12 @@ curl -fsSL https://raw.githubusercontent.com/chillln2026/agent-runner/main/insta
 安装完成后，配置文件位于 `~/.agent-runner/.env`，持久化登录态位于 `~/agent-docker/{codex,gemini}`，可在任意项目目录下执行：
 
 ```bash
+agent-runner                      # 打开交互式管理菜单
 agent-runner codex                # 在当前目录启动 Codex CLI（支持透传参数）
 agent-runner agy                  # 在当前目录启动 Antigravity CLI（支持透传参数）
 agent-runner shell                # 进入容器 Bash
 agent-runner doctor               # 体检：检测 Docker、Daemon、Compose、gh 登录态与挂载路径
+agent-runner config               # 查看或编辑 ~/.agent-runner/.env
 agent-runner update               # 更新脚本、Compose 配置并拉取最新镜像
 agent-runner update --slim        # 切换为 slim 版并更新
 agent-runner uninstall            # 交互式卸载（默认保留持久化登录态）
