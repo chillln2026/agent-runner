@@ -39,15 +39,43 @@ curl -fsSL https://raw.githubusercontent.com/chillln2026/agent-runner/main/insta
 
 ```bash
 agent-runner                      # 打开交互式管理菜单
+agent-runner codex-config         # 配置 Codex 自定义 API 接口、模型与密钥
 agent-runner codex                # 在当前目录启动 Codex CLI（支持透传参数）
 agent-runner agy                  # 在当前目录启动 Antigravity CLI（支持透传参数）
 agent-runner shell                # 进入容器 Bash
-agent-runner doctor               # 体检：检测 Docker、Daemon、Compose、gh 登录态与挂载路径
+agent-runner doctor               # 体检：检测 Docker、Daemon、Compose、gh 登录态与 Codex 配置
 agent-runner config               # 查看或编辑 ~/.agent-runner/.env
 agent-runner update               # 更新脚本、Compose 配置并拉取最新镜像
 agent-runner update --slim        # 切换为 slim 版并更新
 agent-runner uninstall            # 交互式卸载（默认保留持久化登录态）
 agent-runner uninstall --purge -y # 彻底卸载（含缓存卷、本地镜像与持久化数据）
+```
+
+### 2.1 Codex 自定义 API 接口、模型与密钥配置
+
+Codex CLI 的配置文件位于宿主机 `~/agent-docker/codex/config.toml`（容器内挂载为 `/root/.codex/config.toml`），模板参见 [codex/config.toml.example](../codex/config.toml.example)。
+
+可通过命令一键配置（自动写入 `config.toml`，并将密钥写入 `~/.agent-runner/.env` 的 `CODEX_API_KEY`，权限自动设为 `600`，不与官方 ChatGPT 登录态冲突）：
+
+```bash
+# 方式 A：交互式向导（也可在 agent-runner 主菜单选择选项 3）
+agent-runner codex-config
+
+# 方式 B：命令行一步完成
+agent-runner codex-config \
+  --base-url https://api.example.com/v1 \
+  --model gpt-5.3-codex \
+  --reasoning high \
+  --api-key sk-your-api-key
+
+# 查看当前配置（密钥自动脱敏）
+agent-runner codex-config --show
+
+# 手动编辑 config.toml
+agent-runner codex-config --edit
+
+# 备份并还原为官方默认接口（改用 agent-runner codex login）
+agent-runner codex-config --reset
 ```
 
 > **Linux 自动装 Docker 说明**：若脚本检测到宿主机未安装 Docker，会自动询问是否通过官方 `https://get.docker.com` 安装并启动服务；若检测到宿主机已安装 `gh` 但未登录，也会引导执行 `gh auth login`。

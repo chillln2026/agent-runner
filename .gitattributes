@@ -4,5 +4,7 @@
 Dockerfile text eol=lf
 *.yml text eol=lf
 *.yaml text eol=lf
+*.toml text eol=lf
+*.toml.example text eol=lf
 .env.example text eol=lf
 *.md text eol=lf

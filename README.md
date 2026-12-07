@@ -27,14 +27,29 @@ curl -fsSL https://raw.githubusercontent.com/chillln2026/agent-runner/main/insta
 安装完成后，进入任意项目目录即可使用全局 `agent-runner` 命令：
 
 ```bash
-agent-runner             # 打开交互式管理菜单
-agent-runner codex       # 启动 OpenAI Codex CLI
-agent-runner agy         # 启动 Antigravity CLI
-agent-runner shell       # 进入容器 Bash 终端
-agent-runner doctor      # 诊断 Docker、gh 登录态与配置状态
-agent-runner config      # 查看或编辑 ~/.agent-runner/.env
-agent-runner update      # 更新脚本配置与最新镜像
-agent-runner uninstall   # 卸载（加 --purge 彻底清理缓存卷与镜像）
+agent-runner                  # 打开交互式管理菜单
+agent-runner codex-config     # 交互配置 Codex 自定义 API 接口、模型与密钥
+agent-runner codex            # 启动 OpenAI Codex CLI
+agent-runner agy              # 启动 Antigravity CLI
+agent-runner shell            # 进入容器 Bash 终端
+agent-runner doctor           # 诊断 Docker、gh 登录态、Git 与 Codex 配置
+agent-runner config           # 查看或编辑 ~/.agent-runner/.env
+agent-runner update           # 更新脚本配置与最新镜像
+agent-runner uninstall        # 卸载（加 --purge 彻底清理缓存卷与镜像）
+```
+
+### Codex 自定义 API / 模型 / 密钥一键配置
+
+```bash
+# 命令行一键写入自定义接口（自动生成 config.toml 并将密钥安全写入 .env）
+agent-runner codex-config \
+  --base-url https://api.example.com/v1 \
+  --model gpt-5.3-codex \
+  --api-key sk-your-key
+
+# 查看当前配置（密钥自动脱敏） / 恢复官方默认
+agent-runner codex-config --show
+agent-runner codex-config --reset
 ```
 
 ## 镜像变体

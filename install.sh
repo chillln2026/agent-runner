@@ -78,6 +78,64 @@ read_input() {
   return 0
 }
 
+read_secret() {
+  local prompt="$1"
+  local __var_name="$2"
+  local val=""
+
+  if [ -t 0 ]; then
+    if ! read -r -s -p "$prompt" val; then
+      printf "\n"
+      printf -v "$__var_name" ''
+      return 1
+    fi
+    printf "\n"
+  elif can_open_tty; then
+    if ! read -r -s -p "$prompt" val < /dev/tty; then
+      printf "\n" > /dev/tty 2>/dev/null || printf "\n"
+      printf -v "$__var_name" ''
+      return 1
+    fi
+    printf "\n" > /dev/tty 2>/dev/null || printf "\n"
+  else
+    if ! read -r val; then
+      printf -v "$__var_name" ''
+      return 1
+    fi
+  fi
+  val="${val%$'\r'}"
+  printf -v "$__var_name" '%s' "$val"
+  return 0
+}
+
+mask_secret() {
+  local s="$1"
+  local len=${#s}
+  if [ "$len" -eq 0 ]; then
+    printf '(未设置)'
+  elif [ "$len" -le 8 ]; then
+    printf '****'
+  else
+    printf '%s...%s' "${s:0:4}" "${s:len-4:4}"
+  fi
+}
+
+toml_escape() {
+  local s="$1"
+  s="${s//\\/\\\\}"
+  s="${s//\"/\\\"}"
+  printf '%s' "$s"
+}
+
+read_toml_val() {
+  local file="$1"
+  local key="$2"
+  if [ -f "$file" ]; then
+    grep -E "^[[:space:]]*${key}[[:space:]]*=" "$file" | head -n 1 \
+      | sed -E "s/^[[:space:]]*${key}[[:space:]]*=[[:space:]]*//; s/[[:space:]]+#.*$//; s/^\"//; s/\"$//; s/^'//; s/'$//" || true
+  fi
+}
+
 pause_menu() {
   local _dummy=""
   printf "\n"
@@ -347,6 +405,7 @@ prepare_files_and_dirs() {
   mkdir -p "$INSTALL_DIR"
   fetch_asset "docker-compose.yml" "${INSTALL_DIR}/docker-compose.yml" "$prefer_remote"
   fetch_asset ".env.example" "${INSTALL_DIR}/.env.example" "$prefer_remote"
+  fetch_asset "codex/config.toml.example" "${INSTALL_DIR}/codex-config.toml.example" "$prefer_remote" 2>/dev/null || true
 
   # 计算镜像标签
   local target_image=""
@@ -361,9 +420,11 @@ prepare_files_and_dirs() {
     set_env_var "HOST_HOME" "$HOME"
     set_env_var "AGENT_DATA_DIR" "$DEFAULT_DATA_DIR"
     set_env_var "AGENT_IMAGE" "${target_image:-${IMAGE_REPO}:latest}"
+    chmod 600 "${INSTALL_DIR}/.env" 2>/dev/null || true
     ok "已生成配置文件：${INSTALL_DIR}/.env"
   elif [ -n "$target_image" ]; then
     set_env_var "AGENT_IMAGE" "$target_image"
+    chmod 600 "${INSTALL_DIR}/.env" 2>/dev/null || true
     ok "已更新镜像配置：AGENT_IMAGE=${target_image}"
   else
     ok "已保留现有配置文件：${INSTALL_DIR}/.env"
@@ -548,6 +609,7 @@ cmd_doctor() {
 
   check_docker "false" || true
   check_git_and_gh "false" || true
+  check_codex_status || true
 
   if [ -f "${INSTALL_DIR}/docker-compose.yml" ] && [ -f "${INSTALL_DIR}/.env" ]; then
     local image data_dir
@@ -617,6 +679,333 @@ cmd_config() {
   fi
 }
 
+# ---------- Codex 自定义 API / 模型 / 密钥配置 ----------
+codex_config_path() {
+  local data_dir
+  data_dir="$(load_env_var AGENT_DATA_DIR "$DEFAULT_DATA_DIR")"
+  printf '%s/codex/config.toml' "$data_dir"
+}
+
+check_codex_status() {
+  local data_dir cfg auth_file
+  data_dir="$(load_env_var AGENT_DATA_DIR "$DEFAULT_DATA_DIR")"
+  cfg="${data_dir}/codex/config.toml"
+  auth_file="${data_dir}/codex/auth.json"
+
+  if [ -f "$cfg" ]; then
+    local provider model base_url env_key key_val
+    provider="$(read_toml_val "$cfg" "model_provider")"
+    model="$(read_toml_val "$cfg" "model")"
+    base_url="$(read_toml_val "$cfg" "base_url")"
+    env_key="$(read_toml_val "$cfg" "env_key")"
+    env_key="${env_key:-CODEX_API_KEY}"
+    key_val="$(load_env_var "$env_key" "")"
+
+    ok "Codex 配置文件存在：${cfg}"
+    info "Codex Provider=${provider:-default} | Model=${model:-默认} | BaseURL=${base_url:-默认}"
+    if [ -n "$key_val" ]; then
+      ok "Codex 密钥已配置（${env_key}=$(mask_secret "$key_val")）"
+    elif [ -f "$auth_file" ]; then
+      ok "检测到 Codex 认证文件：${auth_file}"
+    else
+      warn "未在 ${INSTALL_DIR}/.env 中检测到 ${env_key}，请运行 agent-runner codex-config 设置密钥。"
+    fi
+  elif [ -f "$auth_file" ]; then
+    ok "Codex 使用官方默认配置，已检测到登录凭据：${auth_file}"
+  else
+    local openai_key
+    openai_key="$(load_env_var OPENAI_API_KEY "")"
+    if [ -n "$openai_key" ]; then
+      ok "Codex 将使用 .env 中的 OPENAI_API_KEY（$(mask_secret "$openai_key")）"
+    else
+      info "Codex 尚未配置自定义接口（可运行 agent-runner codex-config 配置，或执行 agent-runner codex login 登录官方账号）。"
+    fi
+  fi
+}
+
+show_codex_config() {
+  local cfg env_key key_val
+  cfg="$(codex_config_path)"
+  printf "=== 当前 Codex 配置 ===\n"
+  info "配置文件：${cfg}"
+  if [ -f "$cfg" ]; then
+    env_key="$(read_toml_val "$cfg" "env_key")"
+    env_key="${env_key:-CODEX_API_KEY}"
+    key_val="$(load_env_var "$env_key" "")"
+    info "密钥状态：${env_key}=$(mask_secret "$key_val")"
+    printf -- "----------------------------------------\n"
+    cat "$cfg"
+    printf -- "----------------------------------------\n"
+  else
+    info "当前未启用自定义 config.toml（使用官方默认接口）。"
+    key_val="$(load_env_var CODEX_API_KEY "")"
+    info "CODEX_API_KEY=$(mask_secret "$key_val")"
+  fi
+}
+
+edit_codex_config_file() {
+  local cfg data_dir
+  data_dir="$(load_env_var AGENT_DATA_DIR "$DEFAULT_DATA_DIR")"
+  cfg="${data_dir}/codex/config.toml"
+  mkdir -p "${data_dir}/codex"
+
+  if [ ! -f "$cfg" ]; then
+    if [ -f "${INSTALL_DIR}/codex-config.toml.example" ]; then
+      cp "${INSTALL_DIR}/codex-config.toml.example" "$cfg"
+      info "已从模板初始化：${cfg}"
+    else
+      touch "$cfg"
+    fi
+  fi
+
+  local editor="${EDITOR:-}"
+  if [ -z "$editor" ]; then
+    if command -v nano >/dev/null 2>&1; then
+      editor="nano"
+    elif command -v vi >/dev/null 2>&1; then
+      editor="vi"
+    fi
+  fi
+
+  if [ -n "$editor" ] && has_tty; then
+    info "使用 ${editor} 编辑：${cfg}"
+    if [ -t 0 ]; then
+      "$editor" "$cfg"
+    else
+      "$editor" "$cfg" < /dev/tty > /dev/tty
+    fi
+  else
+    info "配置文件路径：${cfg}"
+    cat "$cfg"
+  fi
+}
+
+reset_codex_config() {
+  local cfg
+  cfg="$(codex_config_path)"
+  if [ -f "$cfg" ]; then
+    local bak="${cfg}.bak.$(date +%Y%m%d%H%M%S)"
+    mv -f "$cfg" "$bak"
+    ok "已备份并移除自定义配置：${bak}"
+    info "Codex 已恢复为官方默认接口（可执行 agent-runner codex login 登录官方账号）。"
+  else
+    info "当前已是官方默认配置（不存在 ${cfg}）。"
+  fi
+}
+
+write_codex_custom_config() {
+  local provider="$1"
+  local base_url="$2"
+  local model="$3"
+  local reasoning="$4"
+  local env_key="$5"
+  local api_key="$6"
+
+  if ! printf '%s' "$provider" | grep -qE '^[a-zA-Z0-9_-]+$'; then
+    err "Provider 名称仅允许字母、数字、下划线和短横线：${provider}"
+    return 1
+  fi
+  if [ -z "$base_url" ]; then
+    err "必须提供自定义 API 接口地址（--base-url），例如：https://api.example.com/v1"
+    return 1
+  fi
+  case "$base_url" in
+    http://*|https://*) ;;
+    *) warn "接口地址未以 http:// 或 https:// 开头：${base_url}" ;;
+  esac
+
+  local data_dir cfg
+  data_dir="$(load_env_var AGENT_DATA_DIR "$DEFAULT_DATA_DIR")"
+  cfg="${data_dir}/codex/config.toml"
+  mkdir -p "${data_dir}/codex" "$INSTALL_DIR"
+
+  if [ -f "$cfg" ]; then
+    cp -f "$cfg" "${cfg}.bak"
+  fi
+
+  local esc_provider esc_model esc_reasoning esc_url esc_env_key
+  esc_provider="$(toml_escape "$provider")"
+  esc_model="$(toml_escape "$model")"
+  esc_reasoning="$(toml_escape "$reasoning")"
+  esc_url="$(toml_escape "$base_url")"
+  esc_env_key="$(toml_escape "$env_key")"
+
+  cat > "$cfg" <<EOF
+# 由 agent-runner codex-config 自动生成
+model_provider = "${esc_provider}"
+model = "${esc_model}"
+model_reasoning_effort = "${esc_reasoning}"
+
+[model_providers.${provider}]
+name = "${esc_provider}"
+base_url = "${esc_url}"
+wire_api = "responses"
+env_key = "${esc_env_key}"
+requires_openai_auth = false
+EOF
+  ok "已写入 Codex 配置：${cfg}"
+
+  if [ -n "$api_key" ]; then
+    if [ ! -f "${INSTALL_DIR}/.env" ]; then
+      touch "${INSTALL_DIR}/.env"
+    fi
+    set_env_var "$env_key" "$api_key"
+    chmod 600 "${INSTALL_DIR}/.env" 2>/dev/null || true
+    ok "已将密钥写入 ${INSTALL_DIR}/.env（${env_key}=$(mask_secret "$api_key")，权限 600）"
+  else
+    local existing_key
+    existing_key="$(load_env_var "$env_key" "")"
+    if [ -n "$existing_key" ]; then
+      info "已保留现有密钥：${env_key}=$(mask_secret "$existing_key")"
+    else
+      warn "未设置密钥 ${env_key}，请通过 --api-key 或编辑 ${INSTALL_DIR}/.env 补充。"
+    fi
+  fi
+
+  printf "\n"
+  info "生效配置：provider=${provider} | model=${model} | reasoning=${reasoning} | base_url=${base_url}"
+}
+
+interactive_codex_setup() {
+  local cfg cur_provider cur_url cur_model cur_reasoning cur_env_key cur_key
+  cfg="$(codex_config_path)"
+  cur_provider="$(read_toml_val "$cfg" "model_provider")"
+  cur_url="$(read_toml_val "$cfg" "base_url")"
+  cur_model="$(read_toml_val "$cfg" "model")"
+  cur_reasoning="$(read_toml_val "$cfg" "model_reasoning_effort")"
+  cur_env_key="$(read_toml_val "$cfg" "env_key")"
+
+  cur_provider="${cur_provider:-custom}"
+  cur_model="${cur_model:-gpt-5.3-codex}"
+  cur_reasoning="${cur_reasoning:-high}"
+  cur_env_key="${cur_env_key:-CODEX_API_KEY}"
+  cur_key="$(load_env_var "$cur_env_key" "")"
+
+  printf "=== 配置 Codex 自定义 API 接口 / 模型 / 密钥 ===\n"
+  info "直接回车可保留括号内的默认值。\n"
+
+  local in_url="" in_model="" in_reasoning="" in_provider="" in_key=""
+  read_input "API Base URL（如 https://api.example.com/v1）[当前: ${cur_url:-无}]: " in_url || return 1
+  in_url="${in_url:-$cur_url}"
+  if [ -z "$in_url" ]; then
+    err "API Base URL 不能为空。"
+    return 1
+  fi
+
+  read_input "默认模型 Model [当前: ${cur_model}]: " in_model || return 1
+  in_model="${in_model:-$cur_model}"
+
+  read_input "推理强度（low/medium/high/xhigh）[当前: ${cur_reasoning}]: " in_reasoning || return 1
+  in_reasoning="${in_reasoning:-$cur_reasoning}"
+
+  read_input "Provider 标识名 [当前: ${cur_provider}]: " in_provider || return 1
+  in_provider="${in_provider:-$cur_provider}"
+
+  read_secret "API Key（输入隐藏，留空保留现有 $(mask_secret "$cur_key")）: " in_key || return 1
+
+  write_codex_custom_config "$in_provider" "$in_url" "$in_model" "$in_reasoning" "$cur_env_key" "$in_key"
+}
+
+cmd_codex_config() {
+  local action=""
+  local opt_url="" opt_model="" opt_key="" opt_reasoning="" opt_provider="" opt_env_key=""
+
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --base-url)   opt_url="${2:-}"; shift 2 ;;
+      --model)      opt_model="${2:-}"; shift 2 ;;
+      --api-key)    opt_key="${2:-}"; shift 2 ;;
+      --reasoning)  opt_reasoning="${2:-}"; shift 2 ;;
+      --provider)   opt_provider="${2:-}"; shift 2 ;;
+      --env-key)    opt_env_key="${2:-}"; shift 2 ;;
+      --show)       action="show"; shift ;;
+      --edit)       action="edit"; shift ;;
+      --reset)      action="reset"; shift ;;
+      -h|--help)
+        cat <<'EOF'
+用法：
+  agent-runner codex-config                                   # 交互式配置菜单
+  agent-runner codex-config --base-url <URL> [选项]           # 命令行一键写入自定义接口
+  agent-runner codex-config --show                            # 查看当前配置（密钥脱敏）
+  agent-runner codex-config --edit                            # 使用编辑器修改 config.toml
+  agent-runner codex-config --reset                           # 备份并重置为官方默认接口
+
+选项：
+  --base-url <URL>          自定义 API 接口地址（通常以 /v1 结尾）
+  --model <MODEL>           默认模型名称（默认：gpt-5.3-codex）
+  --api-key <KEY>           API 密钥（安全写入 ~/.agent-runner/.env）
+  --reasoning <LEVEL>       推理强度：low / medium / high / xhigh（默认：high）
+  --provider <NAME>         Provider 标识名（默认：custom）
+  --env-key <ENV_VAR>       密钥环境变量名（默认：CODEX_API_KEY）
+EOF
+        return 0
+        ;;
+      *)
+        err "codex-config 未知参数：$1"
+        return 1
+        ;;
+    esac
+  done
+
+  if [ "$action" = "show" ]; then
+    show_codex_config
+    return $?
+  elif [ "$action" = "edit" ]; then
+    edit_codex_config_file
+    return $?
+  elif [ "$action" = "reset" ]; then
+    reset_codex_config
+    return $?
+  fi
+
+  # 若传入了任意配置参数，直接非交互写入
+  if [ -n "$opt_url" ] || [ -n "$opt_model" ] || [ -n "$opt_key" ] || [ -n "$opt_reasoning" ] || [ -n "$opt_provider" ] || [ -n "$opt_env_key" ]; then
+    local cfg cur_provider cur_url cur_model cur_reasoning cur_env_key
+    cfg="$(codex_config_path)"
+    cur_provider="$(read_toml_val "$cfg" "model_provider")"
+    cur_url="$(read_toml_val "$cfg" "base_url")"
+    cur_model="$(read_toml_val "$cfg" "model")"
+    cur_reasoning="$(read_toml_val "$cfg" "model_reasoning_effort")"
+    cur_env_key="$(read_toml_val "$cfg" "env_key")"
+
+    write_codex_custom_config \
+      "${opt_provider:-${cur_provider:-custom}}" \
+      "${opt_url:-$cur_url}" \
+      "${opt_model:-${cur_model:-gpt-5.3-codex}}" \
+      "${opt_reasoning:-${cur_reasoning:-high}}" \
+      "${opt_env_key:-${cur_env_key:-CODEX_API_KEY}}" \
+      "$opt_key"
+    return $?
+  fi
+
+  # 交互式子菜单
+  if ! has_tty; then
+    err "非交互环境请通过参数指定配置，运行 agent-runner codex-config --help 查看示例。"
+    return 1
+  fi
+
+  printf "%b--- Codex 自定义接口与密钥管理 ---%b\n" "$C_BLUE" "$C_RESET"
+  printf "  1) 配置 / 更新自定义 API 接口、模型与密钥\n"
+  printf "  2) 查看当前 Codex 配置（密钥脱敏）\n"
+  printf "  3) 手动编辑 config.toml\n"
+  printf "  4) 重置为官方默认（移除自定义接口）\n"
+  printf "  0) 返回\n"
+
+  local sub=""
+  if ! read_input "请选择操作 [0-4]: " sub; then
+    return 0
+  fi
+  printf "\n"
+  case "$sub" in
+    1) interactive_codex_setup ;;
+    2) show_codex_config ;;
+    3) edit_codex_config_file ;;
+    4) reset_codex_config ;;
+    0|q|Q|"") return 0 ;;
+    *) warn "无效选项：${sub}" ;;
+  esac
+}
+
 cmd_menu() {
   while true; do
     local status_text="未安装"
@@ -634,18 +1023,19 @@ cmd_menu() {
     printf "%b----------------------------------------%b\n" "$C_DIM" "$C_RESET"
     printf "  1) 安装 Agent Runner（全栈版 :latest）\n"
     printf "  2) 安装 Agent Runner（极简版 :slim）\n"
-    printf "  3) 更新脚本配置与最新镜像\n"
-    printf "  4) 环境诊断（Docker / gh / Git）\n"
-    printf "  5) 启动 OpenAI Codex CLI（当前目录）\n"
-    printf "  6) 启动 Antigravity CLI（当前目录）\n"
-    printf "  7) 进入容器 Bash 终端（当前目录）\n"
-    printf "  8) 查看 / 编辑配置（.env）\n"
-    printf "  9) 卸载 Agent Runner\n"
+    printf "  3) 配置 Codex 自定义 API / 模型 / 密钥\n"
+    printf "  4) 更新脚本配置与最新镜像\n"
+    printf "  5) 环境诊断（Docker / gh / Git / Codex）\n"
+    printf "  6) 启动 OpenAI Codex CLI（当前目录）\n"
+    printf "  7) 启动 Antigravity CLI（当前目录）\n"
+    printf "  8) 进入容器 Bash 终端（当前目录）\n"
+    printf "  9) 查看 / 编辑基础配置（.env）\n"
+    printf " 10) 卸载 Agent Runner\n"
     printf "  0) 退出\n"
     printf "%b----------------------------------------%b\n" "$C_DIM" "$C_RESET"
 
     local choice=""
-    if ! read_input "请输入选项 [0-9]: " choice; then
+    if ! read_input "请输入选项 [0-10]: " choice; then
       printf "\n"
       info "输入已结束，退出菜单。"
       break
@@ -664,31 +1054,35 @@ cmd_menu() {
         pause_menu
         ;;
       3)
+        cmd_codex_config || true
+        pause_menu
+        ;;
+      4)
         IMAGE_VARIANT=""
         cmd_update || true
         pause_menu
         ;;
-      4)
+      5)
         cmd_doctor || true
         pause_menu
         ;;
-      5)
+      6)
         cmd_run_service "codex" || true
         break
         ;;
-      6)
+      7)
         cmd_run_service "agy" || true
         break
         ;;
-      7)
+      8)
         cmd_run_service "shell" || true
         break
         ;;
-      8)
+      9)
         cmd_config || true
         pause_menu
         ;;
-      9)
+      10)
         PURGE_MODE=false
         cmd_uninstall || true
         pause_menu
@@ -700,7 +1094,7 @@ cmd_menu() {
       "")
         ;;
       *)
-        warn "无效选项：${choice}，请输入 0-9。"
+        warn "无效选项：${choice}，请输入 0-10。"
         ;;
     esac
   done
@@ -718,8 +1112,9 @@ Agent Runner 管理与运行工具
   install [--slim|--full] [-y]   检测环境、拉取镜像并安装 CLI（默认全栈版 :latest）
   update  [--slim|--full]        更新脚本配置并拉取最新镜像
   uninstall [--purge] [-y]       卸载 CLI 与配置（--purge 同时清理缓存卷与镜像）
-  doctor                         诊断 Docker、Compose、gh 登录态与 Git 凭据
-  config                         查看或编辑配置文件（~/.agent-runner/.env）
+  doctor                         诊断 Docker、Compose、gh 登录态、Git 与 Codex 配置
+  codex-config [选项]            配置 Codex 自定义 API 接口、模型与密钥（--help 查看详情）
+  config                         查看或编辑基础配置文件（~/.agent-runner/.env）
   codex [args...]                在当前目录启动 OpenAI Codex CLI 容器
   agy   [args...]                在当前目录启动 Antigravity CLI 容器
   shell [args...]                在当前目录进入交互式 Bash 容器
@@ -739,16 +1134,20 @@ main() {
 
   if [ $# -gt 0 ]; then
     case "$1" in
-      menu|install|update|uninstall|doctor|config|codex|agy|shell|help|-h|--help)
+      menu|install|update|uninstall|doctor|codex-config|config|codex|agy|shell|help|-h|--help)
         cmd="$1"
         shift
         ;;
     esac
   fi
 
-  # codex / agy / shell 直接透传后续全部参数给容器内命令
+  # codex / agy / shell / codex-config 直接透传后续全部参数
   if [ "$cmd" = "codex" ] || [ "$cmd" = "agy" ] || [ "$cmd" = "shell" ]; then
     cmd_run_service "$cmd" "$@"
+    return $?
+  fi
+  if [ "$cmd" = "codex-config" ]; then
+    cmd_codex_config "$@"
     return $?
   fi
 
