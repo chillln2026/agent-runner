@@ -528,7 +528,7 @@ cmd_uninstall() {
   data_dir="$(load_env_var AGENT_DATA_DIR "$DEFAULT_DATA_DIR")"
   image="$(load_env_var AGENT_IMAGE "${IMAGE_REPO}:latest")"
 
-  if [ -f "${INSTALL_DIR}/docker-compose.yml" ] && command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+  if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     local remove_vols=false
     if [ "$PURGE_MODE" = "true" ]; then
       remove_vols=true
@@ -536,14 +536,42 @@ cmd_uninstall() {
       remove_vols=true
     fi
 
-    if [ "$remove_vols" = "true" ]; then
-      compose_exec down -v --remove-orphans >/dev/null 2>&1 || true
-      ok "已移除容器及缓存卷。"
-    else
-      compose_exec down --remove-orphans >/dev/null 2>&1 || true
-      ok "已移除容器（已保留缓存卷）。"
+    # 1. 先清理 Compose 管理的容器与网络
+    if [ -f "${INSTALL_DIR}/docker-compose.yml" ]; then
+      if [ "$remove_vols" = "true" ]; then
+        compose_exec down -v --remove-orphans >/dev/null 2>&1 || true
+      else
+        compose_exec down --remove-orphans >/dev/null 2>&1 || true
+      fi
     fi
 
+    # 2. 兜底清理残留的 oneoff/异常退出容器与默认网络（即便 docker-compose.yml 已被删除也能清干净）
+    local leftover_ctrs leftover_nets
+    leftover_ctrs="$(docker ps -aq --filter "label=com.docker.compose.project=${COMPOSE_PROJECT}" 2>/dev/null || true)"
+    if [ -n "$leftover_ctrs" ]; then
+      # shellcheck disable=SC2086
+      docker rm -f $leftover_ctrs >/dev/null 2>&1 || true
+    fi
+    leftover_nets="$(docker network ls -q --filter "label=com.docker.compose.project=${COMPOSE_PROJECT}" 2>/dev/null || true)"
+    if [ -n "$leftover_nets" ]; then
+      # shellcheck disable=SC2086
+      docker network rm $leftover_nets >/dev/null 2>&1 || true
+    fi
+
+    # 3. 兜底清理关联缓存卷（避免 docker-compose.yml 不存在时遗漏）
+    if [ "$remove_vols" = "true" ]; then
+      local leftover_vols
+      leftover_vols="$(docker volume ls -q --filter "label=com.docker.compose.project=${COMPOSE_PROJECT}" 2>/dev/null || true)"
+      if [ -n "$leftover_vols" ]; then
+        # shellcheck disable=SC2086
+        docker volume rm -f $leftover_vols >/dev/null 2>&1 || true
+      fi
+      ok "已移除容器、网络及全部缓存卷。"
+    else
+      ok "已移除容器及网络（已保留缓存卷）。"
+    fi
+
+    # 4. 清理本地镜像（按 Image ID 清理，覆盖 <none> 悬空旧镜像与自定义 AGENT_IMAGE）
     local remove_imgs=false
     if [ "$PURGE_MODE" = "true" ]; then
       remove_imgs=true
@@ -552,17 +580,28 @@ cmd_uninstall() {
     fi
 
     if [ "$remove_imgs" = "true" ]; then
-      local imgs
-      imgs="$(docker images --format '{{.Repository}}:{{.Tag}}' "$IMAGE_REPO" 2>/dev/null || true)"
-      if [ -n "$imgs" ]; then
+      local img_ids=""
+      img_ids="$(docker images -q "$IMAGE_REPO" 2>/dev/null | sort -u || true)"
+      if [ -n "$image" ] && [ "${image%%:*}" != "$IMAGE_REPO" ]; then
+        local custom_id
+        custom_id="$(docker images -q "$image" 2>/dev/null || true)"
+        if [ -n "$custom_id" ]; then
+          img_ids="$(printf '%s\n%s\n' "$img_ids" "$custom_id" | sed '/^$/d' | sort -u)"
+        fi
+      fi
+      if [ -n "$img_ids" ]; then
         # shellcheck disable=SC2086
-        docker rmi $imgs >/dev/null 2>&1 || true
-        ok "已删除本地镜像。"
+        docker rmi -f $img_ids >/dev/null 2>&1 || true
+        ok "已删除本地镜像（含历史未打标旧版本）。"
+      else
+        info "未发现本地 Agent Runner 镜像。"
       fi
     fi
+  else
+    warn "未检测到可用 Docker 服务，已跳过容器/卷/镜像清理。"
   fi
 
-  # 删除命令链接
+  # 5. 删除全局命令链接
   if [ -L "/usr/local/bin/agent-runner" ] || [ -f "/usr/local/bin/agent-runner" ]; then
     if [ -w "/usr/local/bin" ]; then
       rm -f "/usr/local/bin/agent-runner"
@@ -576,18 +615,18 @@ cmd_uninstall() {
     ok "已移除 ${HOME}/.local/bin/agent-runner"
   fi
 
-  # 删除安装配置目录
+  # 6. 删除安装配置目录（含 docker-compose.yml / .env / agent-runner.sh / 模板文件）
   if [ -d "$INSTALL_DIR" ]; then
     rm -rf "$INSTALL_DIR"
     ok "已移除安装目录：${INSTALL_DIR}"
   fi
 
-  # 持久化登录数据默认保留，仅在 --purge 或交互明确确认时删除
+  # 7. 持久化登录与 Codex/Gemini 配置数据（默认保留，--purge -y 或交互确认时删除）
   if [ -d "$data_dir" ]; then
     local remove_data=false
     if [ "$PURGE_MODE" = "true" ] && [ "$ASSUME_YES" = "true" ]; then
       remove_data=true
-    elif [ "$ASSUME_YES" = "false" ] && confirm "是否删除 Agent 持久化登录数据目录 ${data_dir}（删除后需重新登录 codex/agy）？[y/N]" "N"; then
+    elif [ "$ASSUME_YES" = "false" ] && confirm "是否删除 Agent 持久化数据目录 ${data_dir}（含 Codex 配置与登录态）？[y/N]" "N"; then
       remove_data=true
     fi
 
@@ -595,11 +634,35 @@ cmd_uninstall() {
       rm -rf "$data_dir"
       ok "已删除数据目录：${data_dir}"
     else
-      info "已保留数据目录：${data_dir}"
+      info "已保留数据目录：${data_dir}（如需彻底删除请手动执行 rm -rf \"${data_dir}\" 或使用 uninstall --purge -y）"
     fi
   fi
 
-  ok "Agent Runner 卸载完成（未改动宿主机 ~/.gitconfig、~/.git-credentials 和 ~/.config/gh）。"
+  # 8. 卸载结果自检汇总
+  local remaining=0
+  if [ -d "$INSTALL_DIR" ]; then
+    warn "残留安装目录：${INSTALL_DIR}"
+    remaining=1
+  fi
+  if command -v agent-runner >/dev/null 2>&1; then
+    warn "PATH 中仍存在 agent-runner：$(command -v agent-runner)"
+    remaining=1
+  fi
+  if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    local rem_ctrs rem_vols rem_imgs
+    rem_ctrs="$(docker ps -aq --filter "label=com.docker.compose.project=${COMPOSE_PROJECT}" 2>/dev/null || true)"
+    rem_vols="$(docker volume ls -q --filter "label=com.docker.compose.project=${COMPOSE_PROJECT}" 2>/dev/null || true)"
+    rem_imgs="$(docker images -q "$IMAGE_REPO" 2>/dev/null || true)"
+    [ -n "$rem_ctrs" ] && warn "仍有残留容器：$(printf '%s' "$rem_ctrs" | tr '\n' ' ')" && remaining=1
+    [ -n "$rem_vols" ] && info "当前保留的缓存卷：$(printf '%s' "$rem_vols" | tr '\n' ' ')"
+    [ -n "$rem_imgs" ] && info "当前保留的本地镜像 ID：$(printf '%s' "$rem_imgs" | tr '\n' ' ')"
+  fi
+
+  if [ "$remaining" -eq 0 ]; then
+    ok "Agent Runner 卸载完成且无异常残留（未改动宿主机 ~/.gitconfig、~/.git-credentials 和 ~/.config/gh）。"
+  else
+    warn "卸载已完成，但存在上述残留项，请按提示确认处理。"
+  fi
 }
 
 cmd_doctor() {
