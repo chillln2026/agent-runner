@@ -2,7 +2,7 @@
 
 ARG DEBIAN_RELEASE=trixie
 
-FROM oven/bun:latest-slim AS bun-source
+FROM oven/bun:slim AS bun-source
 FROM ghcr.io/astral-sh/uv:latest AS uv-source
 
 FROM golang:${DEBIAN_RELEASE} AS go-source
