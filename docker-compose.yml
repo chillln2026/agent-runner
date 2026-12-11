@@ -1,6 +1,7 @@
 x-agent-base: &agent-base
   image: ${AGENT_IMAGE:-ghcr.io/chillln2026/agent-runner:latest}
   init: true
+  shm_size: "2gb"
   stdin_open: true
   tty: true
   working_dir: /workspace
@@ -27,8 +28,10 @@ x-agent-base: &agent-base
     - cargo-registry:/usr/local/cargo/registry
     - cargo-git:/usr/local/cargo/git
     - npm-cache:/root/.npm
+    - pnpm-store:/root/.local/share/pnpm/store
     - bun-cache:/root/.bun/install/cache
     - uv-cache:/root/.cache/uv
+    - playwright-cache:/root/.cache/ms-playwright
 
 services:
   codex:
@@ -49,5 +52,7 @@ volumes:
   cargo-registry:
   cargo-git:
   npm-cache:
+  pnpm-store:
   bun-cache:
   uv-cache:
+  playwright-cache:

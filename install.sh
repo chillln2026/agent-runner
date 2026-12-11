@@ -579,7 +579,7 @@ cmd_uninstall() {
     local remove_vols=false
     if [ "$PURGE_MODE" = "true" ]; then
       remove_vols=true
-    elif [ "$ASSUME_YES" = "false" ] && confirm "是否同时删除依赖缓存卷（Go/Cargo/npm/Bun/uv 缓存）？[y/N]" "N"; then
+    elif [ "$ASSUME_YES" = "false" ] && confirm "是否同时删除依赖缓存卷（Go/Cargo/npm/pnpm/Bun/uv/Playwright 缓存）？[y/N]" "N"; then
       remove_vols=true
     fi
 

@@ -13,7 +13,7 @@ RUN rustup component add clippy rustfmt \
     && rm -rf /usr/local/rustup/toolchains/*/share/doc
 
 # =========================================================
-# Final image: 全量版（Debian Slim + Node + Bun + uv + Go + Rust + C 编译链 + gh + codex + agy）
+# Final image: 全量版（Debian Slim + Node/pnpm/Bun + uv/Python3 + Go + Rust + C/C++ 编译链 + Chromium/Playwright + gh + codex + agy）
 # =========================================================
 FROM node:current-${DEBIAN_RELEASE}-slim
 
@@ -26,6 +26,10 @@ ENV DEBIAN_FRONTEND=noninteractive \
     GOPATH=/go \
     RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/usr/local/cargo \
+    CHROME_BIN=/usr/bin/chromium \
+    PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium \
+    PUPPETEER_SKIP_DOWNLOAD=true \
+    PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/bin/chromium \
     PATH="/root/.local/bin:/usr/local/cargo/bin:/usr/local/go/bin:/go/bin:${PATH}"
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -37,11 +41,22 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     jq \
     ripgrep \
     fd-find \
+    procps \
+    lsof \
+    netcat-openbsd \
+    sqlite3 \
     gcc \
+    g++ \
     libc6-dev \
     make \
+    cmake \
     pkg-config \
     libssl-dev \
+    python3 \
+    chromium \
+    fonts-wqy-zenhei \
+    fonts-liberation \
+    fonts-noto-color-emoji \
     && mkdir -p -m 755 /etc/apt/keyrings \
     && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
         -o /etc/apt/keyrings/githubcli-archive-keyring.gpg \
@@ -62,7 +77,7 @@ RUN ln -sf /usr/local/bin/bun /usr/local/bin/bunx \
     && mkdir -p "$GOPATH/src" "$GOPATH/bin" "$GOPATH/pkg" "$CARGO_HOME/registry" "$CARGO_HOME/git" \
     && chmod -R 777 "$GOPATH" "$CARGO_HOME"
 
-RUN npm install -g @openai/codex \
+RUN PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install -g @openai/codex pnpm playwright \
     && npm cache clean --force \
     && curl -fsSL https://antigravity.google/cli/install.sh | bash \
     && rm -rf /root/.npm /tmp/*

@@ -189,8 +189,14 @@ Compose 默认为各语言包管理器配置了持久化 Named Volumes，避免�
 | `cargo-registry` | `/usr/local/cargo/registry` | Rust Cargo crates 缓存 |
 | `cargo-git` | `/usr/local/cargo/git` | Rust Cargo git 依赖缓存 |
 | `npm-cache` | `/root/.npm` | npm 缓存 |
+| `pnpm-store` | `/root/.local/share/pnpm/store` | pnpm 全局内容寻址缓存 |
 | `bun-cache` | `/root/.bun/install/cache` | Bun 包缓存 |
 | `uv-cache` | `/root/.cache/uv` | uv 及托管 Python 运行时缓存 |
+| `playwright-cache` | `/root/.cache/ms-playwright` | Playwright 浏览器二进制缓存 |
+
+> **前端无头浏览器测试说明**：
+> - 容器已内置系统 `chromium`（双架构支持）与中文字体（`fonts-wqy-zenhei` / `fonts-liberation` / `fonts-noto-color-emoji`），并预设了 `CHROME_BIN`、`PUPPETEER_EXECUTABLE_PATH`、`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指向 `/usr/bin/chromium`，同时 Compose 已配置 `shm_size: "2gb"` 避免共享内存不足导致浏览器崩溃。
+> - 容器内以 `root` 运行无头 Chromium 时，请在启动参数中附带 `--no-sandbox`；若具体前端项目需要 Playwright 自带特定版本浏览器，可执行 `npx playwright install chromium`（会自动持久化到 `playwright-cache` 卷）。
 
 常用运维操作：
 
@@ -199,7 +205,7 @@ Compose 默认为各语言包管理器配置了持久化 Named Volumes，避免�
 docker compose pull
 
 # 查看缓存卷占用空间
-docker system df -v | grep -E "VOLUME NAME|cache|cargo"
+docker system df -v | grep -E "VOLUME NAME|cache|cargo|store"
 
 # 清理所有缓存卷（不影响宿主机代码与 Agent 登录态）
 docker compose down -v

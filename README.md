@@ -1,6 +1,6 @@
 # agent-runner
 
-面向 AI Coding Agent（`codex` / `agy`）的多架构全量容器运行环境（`linux/amd64` + `linux/arm64`），内置 Node.js、Bun、uv、Go、Rust 及基础 C/OpenSSL 编译链，开箱即用，每周自动同步最新工具链。
+面向 AI Coding Agent（`codex` / `agy`）的多架构全量容器运行环境（`linux/amd64` + `linux/arm64`），内置 Node.js / pnpm / Bun、uv / Python 3、Go、Rust、C/C++ 编译链以及无头 Chromium + Playwright 前端测试环境，开箱即用，每周自动同步最新工具链。
 
 ## 一键运行（交互式管理菜单）
 
@@ -71,7 +71,7 @@ agent-runner codex-config --reset
 
 | 标签 | 内置工具链 |
 | :--- | :--- |
-| `ghcr.io/chillln2026/agent-runner:latest` | Node.js、Bun、uv、Go、Rust（含 `clippy`、`rustfmt`）、基础 C/OpenSSL 编译链、gh、codex、agy、git、rg、fd、jq |
+| `ghcr.io/chillln2026/agent-runner:latest` | Node.js、pnpm、Bun、uv、Python 3、Go、Rust（含 `clippy`、`rustfmt`）、C/C++（`gcc`/`g++`/`cmake`/`make`/OpenSSL）、Chromium（含中文字体）+ Playwright CLI、gh、codex、agy、git、rg、fd、jq、sqlite3、procps、lsof、nc |
 
 ---
 

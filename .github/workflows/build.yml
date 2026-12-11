@@ -90,28 +90,39 @@ jobs:
 
       - name: Smoke test (${{ matrix.platform.arch }})
         run: |
-          docker run --rm local/agent-runner:latest bash -ec '
+          docker run --rm --shm-size=2g local/agent-runner:latest bash -ec '
             echo "=== toolchain versions ==="
             node -v
             npm -v
+            pnpm --version
             bun --version
             bunx --version
             uv --version
             uvx --version
+            python3 --version
             gh --version
             git --version
             jq --version
             rg --version
             fd --version
+            ps --version
+            command -v pkill lsof nc >/dev/null
+            sqlite3 --version
             codex --version
             agy --version || agy -v
+            playwright --version
+            chromium --version
+            chromium --headless --no-sandbox --disable-gpu --dump-dom about:blank >/dev/null
+            fc-list :lang=zh | grep -q .
             go version
             rustc --version
             cargo --version
             cargo clippy --version
             cargo fmt --version
             gcc --version | head -n 1
+            g++ --version | head -n 1
             make --version | head -n 1
+            cmake --version | head -n 1
             pkg-config --version
             test -d "$GOPATH/pkg" && test -d "$CARGO_HOME/registry"
           '
