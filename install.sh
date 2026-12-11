@@ -973,6 +973,13 @@ base_url = "${esc_url}"
 wire_api = "responses"
 env_key = "${esc_env_key}"
 requires_openai_auth = false
+stream_idle_timeout_ms = 300000
+
+[projects."/workspace"]
+trust_level = "trusted"
+
+[notice]
+hide_rate_limit_model_nudge = true
 EOF
   ok "已写入 Codex 配置：${cfg}"
 
@@ -1007,7 +1014,7 @@ interactive_codex_setup() {
   cur_env_key="$(read_toml_val "$cfg" "env_key")"
 
   cur_provider="${cur_provider:-custom}"
-  cur_model="${cur_model:-gpt-5.3-codex}"
+  cur_model="${cur_model:-gpt-6.2-sol}"
   cur_reasoning="${cur_reasoning:-high}"
   cur_env_key="${cur_env_key:-CODEX_API_KEY}"
   cur_key="$(load_env_var "$cur_env_key" "")"
@@ -1016,7 +1023,7 @@ interactive_codex_setup() {
   info "直接回车可保留括号内的默认值。\n"
 
   local in_url="" in_model="" in_reasoning="" in_provider="" in_key=""
-  read_input "API Base URL（如 https://api.example.com/v1）[当前: ${cur_url:-无}]: " in_url || return 1
+  read_input "API Base URL（远程或 http://host.docker.internal:8080/v1）[当前: ${cur_url:-无}]: " in_url || return 1
   in_url="${in_url:-$cur_url}"
   if [ -z "$in_url" ]; then
     err "API Base URL 不能为空。"
@@ -1026,7 +1033,7 @@ interactive_codex_setup() {
   read_input "默认模型 Model [当前: ${cur_model}]: " in_model || return 1
   in_model="${in_model:-$cur_model}"
 
-  read_input "推理强度（low/medium/high/xhigh）[当前: ${cur_reasoning}]: " in_reasoning || return 1
+  read_input "推理强度（low/medium/high/xhigh/max）[当前: ${cur_reasoning}]: " in_reasoning || return 1
   in_reasoning="${in_reasoning:-$cur_reasoning}"
 
   read_input "Provider 标识名 [当前: ${cur_provider}]: " in_provider || return 1
@@ -1063,9 +1070,9 @@ cmd_codex_config() {
 
 选项：
   --base-url <URL>          自定义 API 接口地址（通常以 /v1 结尾）
-  --model <MODEL>           默认模型名称（默认：gpt-5.3-codex）
+  --model <MODEL>           默认模型名称（默认：gpt-6.2-sol）
   --api-key <KEY>           API 密钥（安全写入 /opt/agent-runner/.env）
-  --reasoning <LEVEL>       推理强度：low / medium / high / xhigh（默认：high）
+  --reasoning <LEVEL>       推理强度：low / medium / high / xhigh / max（默认：high）
   --provider <NAME>         Provider 标识名（默认：custom）
   --env-key <ENV_VAR>       密钥环境变量名（默认：CODEX_API_KEY）
 EOF
@@ -1102,7 +1109,7 @@ EOF
     write_codex_custom_config \
       "${opt_provider:-${cur_provider:-custom}}" \
       "${opt_url:-$cur_url}" \
-      "${opt_model:-${cur_model:-gpt-5.3-codex}}" \
+      "${opt_model:-${cur_model:-gpt-6.2-sol}}" \
       "${opt_reasoning:-${cur_reasoning:-high}}" \
       "${opt_env_key:-${cur_env_key:-CODEX_API_KEY}}" \
       "$opt_key"

@@ -62,7 +62,7 @@ agent-runner codex-config
 # 方式 B：命令行一步完成
 agent-runner codex-config \
   --base-url https://api.example.com/v1 \
-  --model gpt-5.3-codex \
+  --model gpt-6.2-sol \
   --reasoning high \
   --api-key sk-your-api-key
 

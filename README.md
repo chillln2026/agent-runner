@@ -59,7 +59,7 @@ agent-runner uninstall        # 卸载（加 --purge -y 彻底删除整目录、
 # 命令行一键写入自定义接口（自动生成 config.toml 并将密钥安全写入 .env）
 agent-runner codex-config \
   --base-url https://api.example.com/v1 \
-  --model gpt-5.3-codex \
+  --model gpt-6.2-sol \
   --api-key sk-your-key
 
 # 查看当前配置（密钥自动脱敏） / 恢复官方默认

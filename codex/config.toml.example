@@ -5,21 +5,23 @@
 #
 # 推荐使用一键命令生成或修改：
 #   agent-runner codex-config
-#   agent-runner codex-config --base-url https://api.example.com/v1 --model gpt-5.3-codex --api-key sk-xxx
+#   agent-runner codex-config --base-url https://api.example.com/v1 --model gpt-6.2-sol --api-key sk-xxx
 # =========================================================
 
 # 指定当前使用的自定义 Provider 名称
 model_provider = "custom"
 
 # 默认模型名称（按实际中转/接口支持的模型 ID 填写）
-model = "gpt-5.3-codex"
+model = "gpt-6.2-sol"
 
-# 推理强度（可选：low / medium / high / xhigh）
+# 推理强度（可选：low / medium / high / xhigh / max）
 model_reasoning_effort = "high"
 
 [model_providers.custom]
 name = "custom"
 # 自定义 OpenAI 兼容网关地址（通常以 /v1 结尾）
+# 远程域名示例：https://api.example.com/v1
+# 宿主机本地服务示例：http://host.docker.internal:8080/v1
 base_url = "https://api.example.com/v1"
 # 新版 Codex CLI 要求使用 responses 协议
 wire_api = "responses"
@@ -27,3 +29,13 @@ wire_api = "responses"
 env_key = "CODEX_API_KEY"
 # 自定义中转接口设为 false，避免与官方 ChatGPT 登录态冲突
 requires_openai_auth = false
+# 流式响应空闲超时（毫秒），高推理强度或中转服务建议放宽至 5 分钟
+stream_idle_timeout_ms = 300000
+
+# 预信任容器内项目挂载目录，避免每次启动重复询问信任确认
+[projects."/workspace"]
+trust_level = "trusted"
+
+# 关闭自定义中转场景下无关的官方限流切换模型提示
+[notice]
+hide_rate_limit_model_nudge = true
