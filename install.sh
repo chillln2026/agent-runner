@@ -11,13 +11,14 @@ REPO_NAME="${AGENT_RUNNER_REPO_NAME:-agent-runner}"
 REPO_BRANCH="${AGENT_RUNNER_BRANCH:-main}"
 REPO_RAW_URL="${AGENT_RUNNER_RAW_URL:-https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${REPO_BRANCH}}"
 
-INSTALL_DIR="${AGENT_RUNNER_HOME:-${HOME}/.agent-runner}"
-DEFAULT_DATA_DIR="${AGENT_DATA_DIR:-${HOME}/agent-docker}"
+INSTALL_DIR="${AGENT_RUNNER_HOME:-/opt/agent-runner}"
+[ "$INSTALL_DIR" != "/" ] && INSTALL_DIR="${INSTALL_DIR%/}"
+DEFAULT_DATA_DIR="${AGENT_DATA_DIR:-${INSTALL_DIR}/data}"
+[ "$DEFAULT_DATA_DIR" != "/" ] && DEFAULT_DATA_DIR="${DEFAULT_DATA_DIR%/}"
 IMAGE_REPO="${AGENT_RUNNER_IMAGE_REPO:-ghcr.io/${REPO_OWNER}/${REPO_NAME}}"
 COMPOSE_PROJECT="agent-runner"
 
 ASSUME_YES=false
-IMAGE_VARIANT=""
 PURGE_MODE=false
 USE_LOCAL=false
 
@@ -173,6 +174,50 @@ run_as_root() {
     err "需要 root 权限执行：$*（未找到 sudo）"
     return 1
   fi
+}
+
+ensure_dir_writable() {
+  local dir="$1"
+  if [ -d "$dir" ]; then
+    if [ -w "$dir" ]; then
+      return 0
+    fi
+    if [ "$(id -u)" -ne 0 ]; then
+      warn "目录 ${dir} 当前用户无写权限，尝试使用管理员权限调整归属..."
+      run_as_root chown -R "$(id -u):$(id -g)" "$dir"
+      return 0
+    fi
+  fi
+
+  if mkdir -p "$dir" 2>/dev/null; then
+    return 0
+  fi
+
+  info "创建目录需要管理员权限：${dir}"
+  run_as_root mkdir -p "$dir"
+  if [ "$(id -u)" -ne 0 ]; then
+    run_as_root chown -R "$(id -u):$(id -g)" "$dir"
+  fi
+}
+
+remove_path_safe() {
+  local target="$1"
+  if [ -z "$target" ] || [ "$target" = "/" ]; then
+    err "拒绝删除非法路径：${target:-<empty>}"
+    return 1
+  fi
+  if [ ! -e "$target" ] && [ ! -L "$target" ]; then
+    return 0
+  fi
+  if ! rm -rf "$target" 2>/dev/null; then
+    run_as_root rm -rf "$target"
+  fi
+}
+
+is_subpath_or_same() {
+  local child="${1%/}"
+  local parent="${2%/}"
+  [ "$child" = "$parent" ] || [ "${child#"${parent}/"}" != "$child" ]
 }
 
 # ---------- 基础工具 ----------
@@ -401,39 +446,37 @@ check_git_and_gh() {
 
 prepare_files_and_dirs() {
   local prefer_remote="${1:-false}"
+  local default_image="${IMAGE_REPO}:latest"
 
-  mkdir -p "$INSTALL_DIR"
+  ensure_dir_writable "$INSTALL_DIR"
   fetch_asset "docker-compose.yml" "${INSTALL_DIR}/docker-compose.yml" "$prefer_remote"
   fetch_asset ".env.example" "${INSTALL_DIR}/.env.example" "$prefer_remote"
   fetch_asset "codex/config.toml.example" "${INSTALL_DIR}/codex-config.toml.example" "$prefer_remote" 2>/dev/null || true
-
-  # 计算镜像标签
-  local target_image=""
-  case "$IMAGE_VARIANT" in
-    slim) target_image="${IMAGE_REPO}:slim" ;;
-    full) target_image="${IMAGE_REPO}:latest" ;;
-    "")   target_image="" ;;
-  esac
 
   if [ ! -f "${INSTALL_DIR}/.env" ]; then
     cp "${INSTALL_DIR}/.env.example" "${INSTALL_DIR}/.env"
     set_env_var "HOST_HOME" "$HOME"
     set_env_var "AGENT_DATA_DIR" "$DEFAULT_DATA_DIR"
-    set_env_var "AGENT_IMAGE" "${target_image:-${IMAGE_REPO}:latest}"
+    set_env_var "AGENT_IMAGE" "$default_image"
     chmod 600 "${INSTALL_DIR}/.env" 2>/dev/null || true
     ok "已生成配置文件：${INSTALL_DIR}/.env"
-  elif [ -n "$target_image" ]; then
-    set_env_var "AGENT_IMAGE" "$target_image"
-    chmod 600 "${INSTALL_DIR}/.env" 2>/dev/null || true
-    ok "已更新镜像配置：AGENT_IMAGE=${target_image}"
   else
-    ok "已保留现有配置文件：${INSTALL_DIR}/.env"
+    local current_image
+    current_image="$(load_env_var AGENT_IMAGE "$default_image")"
+    if [ "$current_image" = "${IMAGE_REPO}:slim" ] || [ "$current_image" = "${IMAGE_REPO}:full" ]; then
+      set_env_var "AGENT_IMAGE" "$default_image"
+      chmod 600 "${INSTALL_DIR}/.env" 2>/dev/null || true
+      warn "检测到旧版镜像标签（${current_image}），已自动切换为全量版：${default_image}"
+    else
+      ok "已保留现有配置文件：${INSTALL_DIR}/.env"
+    fi
   fi
 
   local host_home data_dir
   host_home="$(load_env_var HOST_HOME "$HOME")"
   data_dir="$(load_env_var AGENT_DATA_DIR "$DEFAULT_DATA_DIR")"
 
+  ensure_dir_writable "$data_dir"
   mkdir -p "${data_dir}/codex" "${data_dir}/gemini" "${host_home}/.config/gh"
   ok "持久化目录就绪：${data_dir}/{codex,gemini}"
 }
@@ -499,6 +542,8 @@ cmd_install() {
   install_cli_binary "false"
   pull_image
 
+  local data_dir
+  data_dir="$(load_env_var AGENT_DATA_DIR "$DEFAULT_DATA_DIR")"
   printf "\n%b安装完成！现在可在任意项目目录直接运行：%b\n" "$C_GREEN" "$C_RESET"
   printf "  agent-runner codex          # 启动 OpenAI Codex CLI\n"
   printf "  agent-runner agy            # 启动 Antigravity CLI\n"
@@ -506,7 +551,9 @@ cmd_install() {
   printf "  agent-runner doctor         # 检查运行环境与登录状态\n"
   printf "  agent-runner update         # 更新脚本与最新镜像\n"
   printf "  agent-runner uninstall      # 卸载 Agent Runner\n"
-  printf "\n%b配置文件路径：%b%s/.env\n" "$C_DIM" "$C_RESET" "$INSTALL_DIR"
+  printf "\n%b统一存放目录：%b%s\n" "$C_DIM" "$C_RESET" "$INSTALL_DIR"
+  printf "%b配置文件路径：%b%s/.env\n" "$C_DIM" "$C_RESET" "$INSTALL_DIR"
+  printf "%b持久化数据  ：%b%s\n" "$C_DIM" "$C_RESET" "$data_dir"
 }
 
 cmd_update() {
@@ -603,44 +650,64 @@ cmd_uninstall() {
 
   # 5. 删除全局命令链接
   if [ -L "/usr/local/bin/agent-runner" ] || [ -f "/usr/local/bin/agent-runner" ]; then
-    if [ -w "/usr/local/bin" ]; then
-      rm -f "/usr/local/bin/agent-runner"
-    else
-      run_as_root rm -f "/usr/local/bin/agent-runner" || warn "无法删除 /usr/local/bin/agent-runner，请手动移除。"
-    fi
+    remove_path_safe "/usr/local/bin/agent-runner" || warn "无法删除 /usr/local/bin/agent-runner，请手动移除。"
     ok "已移除 /usr/local/bin/agent-runner"
   fi
   if [ -L "${HOME}/.local/bin/agent-runner" ] || [ -f "${HOME}/.local/bin/agent-runner" ]; then
-    rm -f "${HOME}/.local/bin/agent-runner"
+    remove_path_safe "${HOME}/.local/bin/agent-runner" || warn "无法删除 ${HOME}/.local/bin/agent-runner，请手动移除。"
     ok "已移除 ${HOME}/.local/bin/agent-runner"
   fi
 
-  # 6. 删除安装配置目录（含 docker-compose.yml / .env / agent-runner.sh / 模板文件）
-  if [ -d "$INSTALL_DIR" ]; then
-    rm -rf "$INSTALL_DIR"
-    ok "已移除安装目录：${INSTALL_DIR}"
-  fi
-
-  # 7. 持久化登录与 Codex/Gemini 配置数据（默认保留，--purge -y 或交互确认时删除）
+  # 6. 处理持久化数据与统一安装目录（默认 data 目录位于 INSTALL_DIR/data 下）
+  local data_exists=false
+  local remove_data=false
+  local data_inside_install=false
   if [ -d "$data_dir" ]; then
-    local remove_data=false
+    data_exists=true
+    if is_subpath_or_same "$data_dir" "$INSTALL_DIR"; then
+      data_inside_install=true
+    fi
     if [ "$PURGE_MODE" = "true" ] && [ "$ASSUME_YES" = "true" ]; then
       remove_data=true
     elif [ "$ASSUME_YES" = "false" ] && confirm "是否删除 Agent 持久化数据目录 ${data_dir}（含 Codex 配置与登录态）？[y/N]" "N"; then
       remove_data=true
     fi
+  fi
 
-    if [ "$remove_data" = "true" ]; then
-      rm -rf "$data_dir"
-      ok "已删除数据目录：${data_dir}"
-    else
-      info "已保留数据目录：${data_dir}（如需彻底删除请手动执行 rm -rf \"${data_dir}\" 或使用 uninstall --purge -y）"
+  if [ "$data_inside_install" = "true" ] && [ "$remove_data" = "false" ]; then
+    local managed_file
+    for managed_file in agent-runner.sh docker-compose.yml .env .env.example codex-config.toml.example; do
+      remove_path_safe "${INSTALL_DIR}/${managed_file}"
+    done
+    ok "已移除脚本与配置文件，仅保留持久化数据目录：${data_dir}"
+    info "如需彻底删除整个目录，可执行：sudo rm -rf \"${INSTALL_DIR}\" 或使用 uninstall --purge -y"
+  else
+    if [ -d "$INSTALL_DIR" ]; then
+      remove_path_safe "$INSTALL_DIR"
+      ok "已彻底移除安装目录：${INSTALL_DIR}"
+    fi
+    if [ "$data_exists" = "true" ] && [ "$data_inside_install" = "false" ]; then
+      if [ "$remove_data" = "true" ]; then
+        remove_path_safe "$data_dir"
+        ok "已删除数据目录：${data_dir}"
+      else
+        info "已保留数据目录：${data_dir}（如需彻底删除请手动执行 rm -rf \"${data_dir}\" 或使用 uninstall --purge -y）"
+      fi
     fi
   fi
 
-  # 8. 卸载结果自检汇总
+  # 7. 卸载结果自检汇总
   local remaining=0
-  if [ -d "$INSTALL_DIR" ]; then
+  if [ "$data_inside_install" = "true" ] && [ "$remove_data" = "false" ]; then
+    local chk_file
+    for chk_file in agent-runner.sh docker-compose.yml .env .env.example codex-config.toml.example; do
+      if [ -e "${INSTALL_DIR}/${chk_file}" ]; then
+        warn "残留程序文件：${INSTALL_DIR}/${chk_file}"
+        remaining=1
+      fi
+    done
+    [ -d "$data_dir" ] && info "当前保留的持久化数据目录：${data_dir}"
+  elif [ -d "$INSTALL_DIR" ]; then
     warn "残留安装目录：${INSTALL_DIR}"
     remaining=1
   fi
@@ -810,7 +877,7 @@ edit_codex_config_file() {
   local cfg data_dir
   data_dir="$(load_env_var AGENT_DATA_DIR "$DEFAULT_DATA_DIR")"
   cfg="${data_dir}/codex/config.toml"
-  mkdir -p "${data_dir}/codex"
+  ensure_dir_writable "${data_dir}/codex"
 
   if [ ! -f "$cfg" ]; then
     if [ -f "${INSTALL_DIR}/codex-config.toml.example" ]; then
@@ -880,7 +947,8 @@ write_codex_custom_config() {
   local data_dir cfg
   data_dir="$(load_env_var AGENT_DATA_DIR "$DEFAULT_DATA_DIR")"
   cfg="${data_dir}/codex/config.toml"
-  mkdir -p "${data_dir}/codex" "$INSTALL_DIR"
+  ensure_dir_writable "$INSTALL_DIR"
+  ensure_dir_writable "${data_dir}/codex"
 
   if [ -f "$cfg" ]; then
     cp -f "$cfg" "${cfg}.bak"
@@ -996,7 +1064,7 @@ cmd_codex_config() {
 选项：
   --base-url <URL>          自定义 API 接口地址（通常以 /v1 结尾）
   --model <MODEL>           默认模型名称（默认：gpt-5.3-codex）
-  --api-key <KEY>           API 密钥（安全写入 ~/.agent-runner/.env）
+  --api-key <KEY>           API 密钥（安全写入 /opt/agent-runner/.env）
   --reasoning <LEVEL>       推理强度：low / medium / high / xhigh（默认：high）
   --provider <NAME>         Provider 标识名（默认：custom）
   --env-key <ENV_VAR>       密钥环境变量名（默认：CODEX_API_KEY）
@@ -1082,23 +1150,23 @@ cmd_menu() {
     printf "%b        Agent Runner 管理菜单           %b\n" "$C_BLUE" "$C_RESET"
     printf "%b========================================%b\n" "$C_BLUE" "$C_RESET"
     printf "  当前状态：%s\n" "$status_text"
+    printf "  安装目录：%s\n" "$INSTALL_DIR"
     printf "  当前目录：%s\n" "$PWD"
     printf "%b----------------------------------------%b\n" "$C_DIM" "$C_RESET"
-    printf "  1) 安装 Agent Runner（全栈版 :latest）\n"
-    printf "  2) 安装 Agent Runner（极简版 :slim）\n"
-    printf "  3) 配置 Codex 自定义 API / 模型 / 密钥\n"
-    printf "  4) 更新脚本配置与最新镜像\n"
-    printf "  5) 环境诊断（Docker / gh / Git / Codex）\n"
-    printf "  6) 启动 OpenAI Codex CLI（当前目录）\n"
-    printf "  7) 启动 Antigravity CLI（当前目录）\n"
-    printf "  8) 进入容器 Bash 终端（当前目录）\n"
-    printf "  9) 查看 / 编辑基础配置（.env）\n"
-    printf " 10) 卸载 Agent Runner\n"
+    printf "  1) 安装 Agent Runner（全量版 :latest）\n"
+    printf "  2) 配置 Codex 自定义 API / 模型 / 密钥\n"
+    printf "  3) 更新脚本配置与最新镜像\n"
+    printf "  4) 环境诊断（Docker / gh / Git / Codex）\n"
+    printf "  5) 启动 OpenAI Codex CLI（当前目录）\n"
+    printf "  6) 启动 Antigravity CLI（当前目录）\n"
+    printf "  7) 进入容器 Bash 终端（当前目录）\n"
+    printf "  8) 查看 / 编辑基础配置（.env）\n"
+    printf "  9) 卸载 Agent Runner\n"
     printf "  0) 退出\n"
     printf "%b----------------------------------------%b\n" "$C_DIM" "$C_RESET"
 
     local choice=""
-    if ! read_input "请输入选项 [0-10]: " choice; then
+    if ! read_input "请输入选项 [0-9]: " choice; then
       printf "\n"
       info "输入已结束，退出菜单。"
       break
@@ -1107,45 +1175,38 @@ cmd_menu() {
 
     case "$choice" in
       1)
-        IMAGE_VARIANT="full"
         cmd_install || true
         pause_menu
         ;;
       2)
-        IMAGE_VARIANT="slim"
-        cmd_install || true
-        pause_menu
-        ;;
-      3)
         cmd_codex_config || true
         pause_menu
         ;;
-      4)
-        IMAGE_VARIANT=""
+      3)
         cmd_update || true
         pause_menu
         ;;
-      5)
+      4)
         cmd_doctor || true
         pause_menu
         ;;
-      6)
+      5)
         cmd_run_service "codex" || true
         break
         ;;
-      7)
+      6)
         cmd_run_service "agy" || true
         break
         ;;
-      8)
+      7)
         cmd_run_service "shell" || true
         break
         ;;
-      9)
+      8)
         cmd_config || true
         pause_menu
         ;;
-      10)
+      9)
         PURGE_MODE=false
         cmd_uninstall || true
         pause_menu
@@ -1157,7 +1218,7 @@ cmd_menu() {
       "")
         ;;
       *)
-        warn "无效选项：${choice}，请输入 0-10。"
+        warn "无效选项：${choice}，请输入 0-9。"
         ;;
     esac
   done
@@ -1172,21 +1233,19 @@ Agent Runner 管理与运行工具
 
 命令：
   menu                           打开交互式管理菜单
-  install [--slim|--full] [-y]   检测环境、拉取镜像并安装 CLI（默认全栈版 :latest）
-  update  [--slim|--full]        更新脚本配置并拉取最新镜像
-  uninstall [--purge] [-y]       卸载 CLI 与配置（--purge 同时清理缓存卷与镜像）
+  install [-y]                   检测环境、拉取全量版镜像并安装 CLI（统一存放于 /opt/agent-runner）
+  update                         更新脚本配置并拉取最新镜像
+  uninstall [--purge] [-y]       卸载 CLI 与配置（--purge -y 同时清理缓存卷、镜像与数据目录）
   doctor                         诊断 Docker、Compose、gh 登录态、Git 与 Codex 配置
   codex-config [选项]            配置 Codex 自定义 API 接口、模型与密钥（--help 查看详情）
-  config                         查看或编辑基础配置文件（~/.agent-runner/.env）
+  config                         查看或编辑基础配置文件（/opt/agent-runner/.env）
   codex [args...]                在当前目录启动 OpenAI Codex CLI 容器
   agy   [args...]                在当前目录启动 Antigravity CLI 容器
   shell [args...]                在当前目录进入交互式 Bash 容器
   help                           显示本帮助信息
 
 选项：
-  --slim                         使用极简版镜像（:slim）
-  --full                         使用全栈版镜像（:latest）
-  --purge                        卸载时一并清理缓存卷与本地镜像
+  --purge                        卸载时一并清理缓存卷与本地镜像（配合 -y 同时删除 data 目录）
   --local                        优先使用当前本地仓库文件而非远程下载
   -y, --yes                      跳过交互确认（适合自动化脚本）
 EOF
@@ -1216,8 +1275,6 @@ main() {
 
   while [ $# -gt 0 ]; do
     case "$1" in
-      --slim)  IMAGE_VARIANT="slim" ;;
-      --full)  IMAGE_VARIANT="full" ;;
       --purge) PURGE_MODE=true ;;
       --local) USE_LOCAL=true ;;
       -y|--yes) ASSUME_YES=true ;;
@@ -1233,7 +1290,7 @@ main() {
 
   # 未指定子命令时：若处于交互终端且未指定直接安装参数，打开交互式菜单；否则默认执行安装
   if [ -z "$cmd" ]; then
-    if [ "$ASSUME_YES" = "false" ] && [ -z "$IMAGE_VARIANT" ] && has_tty; then
+    if [ "$ASSUME_YES" = "false" ] && has_tty; then
       cmd="menu"
     else
       cmd="install"

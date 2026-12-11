@@ -1,7 +1,7 @@
 # =========================================================
 # OpenAI Codex CLI 自定义 API / 模型配置模板
 # 容器内挂载路径：/root/.codex/config.toml
-# 宿主机默认路径：~/agent-docker/codex/config.toml（root 用户为 /root/agent-docker/codex/config.toml）
+# 宿主机默认路径：/opt/agent-runner/data/codex/config.toml
 #
 # 推荐使用一键命令生成或修改：
 #   agent-runner codex-config
@@ -23,7 +23,7 @@ name = "custom"
 base_url = "https://api.example.com/v1"
 # 新版 Codex CLI 要求使用 responses 协议
 wire_api = "responses"
-# 密钥对应的环境变量名（在 ~/.agent-runner/.env 中设置 CODEX_API_KEY=...）
+# 密钥对应的环境变量名（在 /opt/agent-runner/.env 中设置 CODEX_API_KEY=...）
 env_key = "CODEX_API_KEY"
 # 自定义中转接口设为 false，避免与官方 ChatGPT 登录态冲突
 requires_openai_auth = false

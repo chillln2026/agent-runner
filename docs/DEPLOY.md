@@ -27,15 +27,14 @@ docker compose version
 # 打开交互式管理菜单（安装 / 更新 / 诊断 / 启动 / 卸载）
 curl -fsSL https://raw.githubusercontent.com/chillln2026/agent-runner/main/install.sh | bash
 
-# 跳过菜单直接安装全栈版（:latest）或极简版（:slim）
+# 跳过菜单直接安装全量版（:latest）
 curl -fsSL https://raw.githubusercontent.com/chillln2026/agent-runner/main/install.sh | bash -s -- install
-curl -fsSL https://raw.githubusercontent.com/chillln2026/agent-runner/main/install.sh | bash -s -- --slim
 
 # 自动化静默安装（跳过交互提示）
 curl -fsSL https://raw.githubusercontent.com/chillln2026/agent-runner/main/install.sh | bash -s -- -y
 ```
 
-安装完成后，配置文件位于 `~/.agent-runner/.env`，持久化登录态位于 `~/agent-docker/{codex,gemini}`，可在任意项目目录下执行：
+安装完成后，所有下载与生成的文件统一存放在 `/opt/agent-runner` 下（配置文件为 `/opt/agent-runner/.env`，持久化登录态位于 `/opt/agent-runner/data/{codex,gemini}`），可在任意项目目录下执行：
 
 ```bash
 agent-runner                      # 打开交互式管理菜单
@@ -44,21 +43,20 @@ agent-runner codex                # 在当前目录启动 Codex CLI（支持透�
 agent-runner agy                  # 在当前目录启动 Antigravity CLI（支持透传参数）
 agent-runner shell                # 进入容器 Bash
 agent-runner doctor               # 体检：检测 Docker、Daemon、Compose、gh 登录态与 Codex 配置
-agent-runner config               # 查看或编辑 ~/.agent-runner/.env
+agent-runner config               # 查看或编辑 /opt/agent-runner/.env
 agent-runner update               # 更新脚本、Compose 配置并拉取最新镜像
-agent-runner update --slim        # 切换为 slim 版并更新
-agent-runner uninstall            # 交互式卸载（默认保留持久化登录态）
-agent-runner uninstall --purge -y # 彻底卸载（含缓存卷、本地镜像与持久化数据）
+agent-runner uninstall            # 交互式卸载（默认保留 /opt/agent-runner/data 持久化登录态）
+agent-runner uninstall --purge -y # 彻底卸载（清空整个 /opt/agent-runner、缓存卷与本地镜像）
 ```
 
 ### 2.1 Codex 自定义 API 接口、模型与密钥配置
 
-Codex CLI 的配置文件位于宿主机 `~/agent-docker/codex/config.toml`（容器内挂载为 `/root/.codex/config.toml`），模板参见 [codex/config.toml.example](../codex/config.toml.example)。
+Codex CLI 的配置文件位于宿主机 `/opt/agent-runner/data/codex/config.toml`（容器内挂载为 `/root/.codex/config.toml`），模板参见 [codex/config.toml.example](../codex/config.toml.example)。
 
-可通过命令一键配置（自动写入 `config.toml`，并将密钥写入 `~/.agent-runner/.env` 的 `CODEX_API_KEY`，权限自动设为 `600`，不与官方 ChatGPT 登录态冲突）：
+可通过命令一键配置（自动写入 `config.toml`，并将密钥写入 `/opt/agent-runner/.env` 的 `CODEX_API_KEY`，权限自动设为 `600`，不与官方 ChatGPT 登录态冲突）：
 
 ```bash
-# 方式 A：交互式向导（也可在 agent-runner 主菜单选择选项 3）
+# 方式 A：交互式向导（也可在 agent-runner 主菜单选择选项 2）
 agent-runner codex-config
 
 # 方式 B：命令行一步完成
@@ -98,8 +96,7 @@ cp .env.example .env
 ```
 
 根据宿主机环境编辑 `.env`：
-- **普通非 root 用户**：将 `HOST_HOME` 改为 `$HOME`（如 `/home/ubuntu`），将 `AGENT_DATA_DIR` 改为可写目录（如 `/home/ubuntu/agent-docker`）。
-- **轻量场景**：若不需要 Go/Rust 工具链，可将 `AGENT_IMAGE` 改为 `ghcr.io/chillln2026/agent-runner:slim`。
+- **普通非 root 用户**：将 `HOST_HOME` 改为 `$HOME`（如 `/home/ubuntu`），并确保 `AGENT_DATA_DIR`（默认 `/opt/agent-runner/data`）对当前用户可写。
 - **代理场景**：如需经由宿主机代理访问模型 API，取消注释 `HTTP_PROXY` / `HTTPS_PROXY` 并填写宿主机代理端口（容器已通过 `host.docker.internal:host-gateway` 映射宿主机）。
 
 ### 3.3 初始化宿主机挂载路径（重要）
@@ -109,7 +106,7 @@ cp .env.example .env
 ```bash
 # 加载 .env 中的路径变量（或使用默认值）
 set -a && source .env && set +a
-AGENT_DATA_DIR="${AGENT_DATA_DIR:-/root/agent-docker}"
+AGENT_DATA_DIR="${AGENT_DATA_DIR:-/opt/agent-runner/data}"
 HOST_HOME="${HOST_HOME:-/root}"
 
 # 1. 创建 Agent 持久化目录
@@ -169,17 +166,14 @@ alias agent-sh='WORKSPACE_DIR="$PWD" docker compose -f "$AGENT_RUNNER_COMPOSE" r
 如果修改了 [Dockerfile](../Dockerfile) 或希望离线/内网构建：
 
 ```bash
-# 构建极简版
-docker build --target slim -t agent-runner:slim .
-
-# 构建全栈版
-docker build --target full -t agent-runner:full .
+# 构建全量版镜像
+docker build -t agent-runner:latest .
 ```
 
 构建完成后，在 `.env` 中将 `AGENT_IMAGE` 改为本地标签即可通过 Compose 启动：
 
 ```dotenv
-AGENT_IMAGE=agent-runner:full
+AGENT_IMAGE=agent-runner:latest
 ```
 
 ---
@@ -223,9 +217,7 @@ docker compose down -v
    - `schedule`（每周日 UTC 00:00）：自动无缓存重建，拉取最新工具链并验证通过后更新标签。
    - `workflow_dispatch`：支持在 GitHub Actions 页面手动触发，并可选择是否勾选 `no_cache`。
 2. **镜像标签策略**：
-   - `ghcr.io/<owner>/agent-runner:slim`
-   - `ghcr.io/<owner>/agent-runner:full`
-   - `ghcr.io/<owner>/agent-runner:latest`（指向 `full`）
+   - `ghcr.io/<owner>/agent-runner:latest`（单一全量版多架构 Manifest）
 3. **注意事项**：
    - `arm64` 构建使用 GitHub 托管的 `ubuntu-24.04-arm` Runner（公开仓库免费；若切换为私有仓库请确认组织/账号 Runner 权限与计费配额）。
    - 镜像已注入 `org.opencontainers.image.source` 标签，首次推送后会自动关联至本 GitHub 仓库的 Packages 页面；如需公开拉取，请在 GitHub Package Settings 中将包可见性设为 `Public`。

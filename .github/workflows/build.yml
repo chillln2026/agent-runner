@@ -70,28 +70,28 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build slim image for testing (${{ matrix.platform.arch }})
+      - name: Build image for testing (${{ matrix.platform.arch }})
         uses: docker/build-push-action@v7
         with:
           context: .
-          target: slim
           platforms: ${{ matrix.platform.pair }}
           pull: true
           load: true
           no-cache: ${{ env.NO_CACHE == 'true' }}
           cache-from: type=gha,scope=build-${{ matrix.platform.arch }}
-          tags: local/agent-runner:slim
+          cache-to: type=gha,mode=max,scope=build-${{ matrix.platform.arch }}
+          tags: local/agent-runner:latest
           labels: |
             org.opencontainers.image.title=agent-runner
-            org.opencontainers.image.description=Multi-arch AI coding agent runtime (slim)
+            org.opencontainers.image.description=Multi-arch AI coding agent runtime
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.created=${{ env.CREATED }}
 
-      - name: Smoke test slim (${{ matrix.platform.arch }})
+      - name: Smoke test (${{ matrix.platform.arch }})
         run: |
-          docker run --rm local/agent-runner:slim bash -ec '
-            echo "=== slim toolchain versions ==="
+          docker run --rm local/agent-runner:latest bash -ec '
+            echo "=== toolchain versions ==="
             node -v
             npm -v
             bun --version
@@ -105,31 +105,6 @@ jobs:
             fd --version
             codex --version
             agy --version || agy -v
-          '
-
-      - name: Build full image for testing (${{ matrix.platform.arch }})
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          target: full
-          platforms: ${{ matrix.platform.pair }}
-          pull: true
-          load: true
-          no-cache-filters: ${{ env.NO_CACHE == 'true' && 'go-source,rust-source,full' || '' }}
-          cache-from: type=gha,scope=build-${{ matrix.platform.arch }}
-          cache-to: type=gha,mode=max,scope=build-${{ matrix.platform.arch }}
-          tags: local/agent-runner:full
-          labels: |
-            org.opencontainers.image.title=agent-runner
-            org.opencontainers.image.description=Multi-arch AI coding agent runtime (full)
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.created=${{ env.CREATED }}
-
-      - name: Smoke test full (${{ matrix.platform.arch }})
-        run: |
-          docker run --rm local/agent-runner:full bash -ec '
-            echo "=== full toolchain versions ==="
             go version
             rustc --version
             cargo --version
@@ -141,52 +116,31 @@ jobs:
             test -d "$GOPATH/pkg" && test -d "$CARGO_HOME/registry"
           '
 
-      - name: Push verified slim image by digest (${{ matrix.platform.arch }})
+      - name: Push verified image by digest (${{ matrix.platform.arch }})
         if: github.event_name != 'pull_request'
-        id: push-slim
+        id: push
         uses: docker/build-push-action@v7
         with:
           context: .
-          target: slim
           platforms: ${{ matrix.platform.pair }}
           pull: false
           labels: |
             org.opencontainers.image.title=agent-runner
-            org.opencontainers.image.description=Multi-arch AI coding agent runtime (slim)
+            org.opencontainers.image.description=Multi-arch AI coding agent runtime
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.created=${{ env.CREATED }}
           outputs: type=image,name=${{ env.IMAGE_BASE }},push-by-digest=true,name-canonical=true,push=true
 
-      - name: Push verified full image by digest (${{ matrix.platform.arch }})
-        if: github.event_name != 'pull_request'
-        id: push-full
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          target: full
-          platforms: ${{ matrix.platform.pair }}
-          pull: false
-          labels: |
-            org.opencontainers.image.title=agent-runner
-            org.opencontainers.image.description=Multi-arch AI coding agent runtime (full)
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.created=${{ env.CREATED }}
-          outputs: type=image,name=${{ env.IMAGE_BASE }},push-by-digest=true,name-canonical=true,push=true
-
-      - name: Export image digests
+      - name: Export image digest
         if: github.event_name != 'pull_request'
         env:
-          SLIM_DIGEST: ${{ steps.push-slim.outputs.digest }}
-          FULL_DIGEST: ${{ steps.push-full.outputs.digest }}
+          IMAGE_DIGEST: ${{ steps.push.outputs.digest }}
           ARCH: ${{ matrix.platform.arch }}
         run: |
-          test -n "${SLIM_DIGEST}"
-          test -n "${FULL_DIGEST}"
-          mkdir -p /tmp/digests/slim /tmp/digests/full
-          printf '%s' "${SLIM_DIGEST}" > "/tmp/digests/slim/${ARCH}.digest"
-          printf '%s' "${FULL_DIGEST}" > "/tmp/digests/full/${ARCH}.digest"
+          test -n "${IMAGE_DIGEST}"
+          mkdir -p /tmp/digests
+          printf '%s' "${IMAGE_DIGEST}" > "/tmp/digests/${ARCH}.digest"
 
       - name: Upload digest artifacts
         if: github.event_name != 'pull_request'
@@ -203,10 +157,6 @@ jobs:
     runs-on: ubuntu-latest
     env:
       IMAGE_BASE: ""
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [slim, full]
 
     steps:
       - name: Download platform digests
@@ -233,26 +183,20 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Create and push multi-arch manifest (${{ matrix.target }})
+      - name: Create and push multi-arch manifest (latest)
         env:
-          TARGET: ${{ matrix.target }}
           EXPECTED_PLATFORMS: "2"
         run: |
           shopt -s nullglob
-          TAGS=(-t "${IMAGE_BASE}:${TARGET}")
-          if [ "${TARGET}" = "full" ]; then
-            TAGS+=(-t "${IMAGE_BASE}:latest")
-          fi
-
           IMAGES=()
-          for f in /tmp/digests/"${TARGET}"/*.digest; do
+          for f in /tmp/digests/*.digest; do
             IMAGES+=("${IMAGE_BASE}@$(cat "$f")")
           done
 
           if [ "${#IMAGES[@]}" -ne "${EXPECTED_PLATFORMS}" ]; then
-            echo "Error: expected ${EXPECTED_PLATFORMS} platform digests for ${TARGET}, got ${#IMAGES[@]}" >&2
+            echo "Error: expected ${EXPECTED_PLATFORMS} platform digests, got ${#IMAGES[@]}" >&2
             exit 1
           fi
 
-          docker buildx imagetools create "${TAGS[@]}" "${IMAGES[@]}"
-          docker buildx imagetools inspect "${IMAGE_BASE}:${TARGET}"
+          docker buildx imagetools create -t "${IMAGE_BASE}:latest" "${IMAGES[@]}"
+          docker buildx imagetools inspect "${IMAGE_BASE}:latest"

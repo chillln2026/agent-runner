@@ -17,8 +17,8 @@ x-agent-base: &agent-base
     - GIT_CONFIG_VALUE_0=*
   volumes:
     - "${WORKSPACE_DIR:-.}:/workspace"
-    - "${AGENT_DATA_DIR:-/root/agent-docker}/codex:/root/.codex"
-    - "${AGENT_DATA_DIR:-/root/agent-docker}/gemini:/root/.gemini"
+    - "${AGENT_DATA_DIR:-/opt/agent-runner/data}/codex:/root/.codex"
+    - "${AGENT_DATA_DIR:-/opt/agent-runner/data}/gemini:/root/.gemini"
     - "${HOST_HOME:-/root}/.gitconfig:/root/.gitconfig:ro"
     - "${HOST_HOME:-/root}/.git-credentials:/root/.git-credentials:ro"
     - "${HOST_HOME:-/root}/.config/gh:/root/.config/gh:ro"
