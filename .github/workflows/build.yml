@@ -90,6 +90,7 @@ jobs:
 
       - name: Smoke test (${{ matrix.platform.arch }})
         run: |
+          docker images local/agent-runner:latest
           docker run --rm --shm-size=2g local/agent-runner:latest bash -ec '
             echo "=== toolchain versions ==="
             node -v
@@ -141,7 +142,7 @@ jobs:
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.created=${{ env.CREATED }}
-          outputs: type=image,name=${{ env.IMAGE_BASE }},push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,name=${{ env.IMAGE_BASE }},push-by-digest=true,name-canonical=true,push=true,oci-mediatypes=true,compression=zstd,compression-level=9,force-compression=true
 
       - name: Export image digest
         if: github.event_name != 'pull_request'

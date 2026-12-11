@@ -10,7 +10,10 @@ RUN rm -rf /usr/local/go/test /usr/local/go/doc
 
 FROM rust:slim-${DEBIAN_RELEASE} AS rust-source
 RUN rustup component add clippy rustfmt \
-    && rm -rf /usr/local/rustup/toolchains/*/share/doc
+    && rm -rf /usr/local/rustup/toolchains/*/share/doc \
+              /usr/local/rustup/toolchains/*/share/man \
+              /usr/local/rustup/tmp \
+              /usr/local/rustup/downloads
 
 # =========================================================
 # Final image: 全量版（Debian Slim + Node/pnpm/Bun + uv/Python3 + Go + Rust + C/C++ 编译链 + Chromium/Playwright + gh + codex + agy）
@@ -65,7 +68,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         > /etc/apt/sources.list.d/github-cli.list \
     && apt-get update && apt-get install -y --no-install-recommends gh \
     && ln -sf /usr/bin/fdfind /usr/local/bin/fd \
-    && rm -rf /var/lib/apt/lists/* /tmp/*
+    && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* /tmp/* \
+              /usr/share/doc/* /usr/share/man/* /usr/share/info/* \
+              /var/log/*.log /var/log/apt/* \
+    && if [ -d /usr/share/locale ]; then \
+           find /usr/share/locale -mindepth 1 -maxdepth 1 \
+               ! -name 'en*' ! -name 'zh*' ! -name 'locale.alias' -exec rm -rf {} +; \
+       fi \
+    && for d in /usr/lib/chromium/locales /usr/share/chromium/locales; do \
+           if [ -d "$d" ]; then \
+               find "$d" -type f -name '*.pak' ! -name 'en-US.pak' ! -name 'zh-CN.pak' -delete; \
+           fi; \
+       done
 
 COPY --from=bun-source /usr/local/bin/bun /usr/local/bin/bun
 COPY --from=uv-source /uv /uvx /usr/local/bin/
@@ -75,12 +89,12 @@ COPY --from=rust-source /usr/local/cargo /usr/local/cargo
 
 RUN ln -sf /usr/local/bin/bun /usr/local/bin/bunx \
     && mkdir -p "$GOPATH/src" "$GOPATH/bin" "$GOPATH/pkg" "$CARGO_HOME/registry" "$CARGO_HOME/git" \
-    && chmod -R 777 "$GOPATH" "$CARGO_HOME"
+    && chmod -R 777 "$GOPATH" "$CARGO_HOME/registry" "$CARGO_HOME/git"
 
-RUN PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install -g @openai/codex pnpm playwright \
+RUN PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install -g --no-audit --no-fund @openai/codex pnpm playwright \
     && npm cache clean --force \
     && curl -fsSL https://antigravity.google/cli/install.sh | bash \
-    && rm -rf /root/.npm /tmp/*
+    && rm -rf /root/.npm /root/.cache/node /tmp/*
 
 WORKDIR /workspace
 CMD ["bash"]
