@@ -5,11 +5,13 @@ on:
     branches: ["main"]
     paths:
       - "Dockerfile"
+      - "scripts/**"
       - ".github/workflows/build.yml"
   pull_request:
     branches: ["main"]
     paths:
       - "Dockerfile"
+      - "scripts/**"
       - ".github/workflows/build.yml"
   schedule:
     # 每周日 UTC 00:00 自动无缓存重构建，同步最新工具链
@@ -127,6 +129,17 @@ jobs:
             pkg-config --version
             test -d "$GOPATH/pkg" && test -d "$CARGO_HOME/registry"
           '
+          echo "=== keyring cross-container persistence test ==="
+          KEYRING_TMP="$(mktemp -d)"
+          trap 'sudo rm -rf "${KEYRING_TMP}"' EXIT
+          docker run --rm -v "${KEYRING_TMP}:/root/.local/share/keyrings" local/agent-runner:latest bash -ec '
+            printf "smoke-oauth-token" | secret-tool store --label="agy-smoke" service agent-runner account test
+          '
+          READ_BACK="$(docker run --rm -v "${KEYRING_TMP}:/root/.local/share/keyrings" local/agent-runner:latest bash -ec '
+            secret-tool lookup service agent-runner account test
+          ')"
+          test "${READ_BACK}" = "smoke-oauth-token"
+          echo "Keyring cross-container persistence OK!"
 
       - name: Push verified image by digest (${{ matrix.platform.arch }})
         if: github.event_name != 'pull_request'

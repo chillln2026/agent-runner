@@ -60,6 +60,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     fonts-wqy-zenhei \
     fonts-liberation \
     fonts-noto-color-emoji \
+    dbus \
+    gnome-keyring \
+    libsecret-1-0 \
+    libsecret-tools \
     && mkdir -p -m 755 /etc/apt/keyrings \
     && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
         -o /etc/apt/keyrings/githubcli-archive-keyring.gpg \
@@ -96,5 +100,8 @@ RUN PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install -g --no-audit --no-fund @open
     && curl -fsSL https://antigravity.google/cli/install.sh | bash \
     && rm -rf /root/.npm /root/.cache/node /tmp/*
 
+COPY --chmod=755 scripts/agent-entrypoint.sh /usr/local/bin/agent-entrypoint.sh
+
 WORKDIR /workspace
+ENTRYPOINT ["/usr/local/bin/agent-entrypoint.sh"]
 CMD ["bash"]

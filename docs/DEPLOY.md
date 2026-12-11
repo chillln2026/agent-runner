@@ -34,7 +34,7 @@ curl -fsSL https://raw.githubusercontent.com/chillln2026/agent-runner/main/insta
 curl -fsSL https://raw.githubusercontent.com/chillln2026/agent-runner/main/install.sh | bash -s -- -y
 ```
 
-安装完成后，所有下载与生成的文件统一存放在 `/opt/agent-runner` 下（配置文件为 `/opt/agent-runner/.env`，持久化登录态位于 `/opt/agent-runner/data/{codex,gemini}`），可在任意项目目录下执行：
+安装完成后，所有下载与生成的文件统一存放在 `/opt/agent-runner` 下（配置文件为 `/opt/agent-runner/.env`，持久化登录态位于 `/opt/agent-runner/data/{codex,gemini,keyrings}`），可在任意项目目录下执行：
 
 ```bash
 agent-runner                      # 打开交互式管理菜单
@@ -109,8 +109,9 @@ set -a && source .env && set +a
 AGENT_DATA_DIR="${AGENT_DATA_DIR:-/opt/agent-runner/data}"
 HOST_HOME="${HOST_HOME:-/root}"
 
-# 1. 创建 Agent 持久化目录
-mkdir -p "${AGENT_DATA_DIR}/codex" "${AGENT_DATA_DIR}/gemini"
+# 1. 创建 Agent 持久化目录（codex / gemini 配置及 agy OAuth 凭据库）
+mkdir -p "${AGENT_DATA_DIR}/codex" "${AGENT_DATA_DIR}/gemini" "${AGENT_DATA_DIR}/keyrings"
+chmod 700 "${AGENT_DATA_DIR}/keyrings"
 
 # 2. 创建 Git / GitHub CLI 配置占位（若尚未存在）
 mkdir -p "${HOST_HOME}/.config/gh"

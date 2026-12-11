@@ -34,7 +34,8 @@ curl -fsSL https://raw.githubusercontent.com/chillln2026/agent-runner/main/insta
 ├── codex-config.toml.example   # Codex 配置模板
 └── data/                       # Agent 持久化数据
     ├── codex/                  # Codex config.toml / 登录态 / 会话
-    └── gemini/                 # Antigravity / Gemini 登录态与数据
+    ├── gemini/                 # Antigravity / Gemini 配置与会话
+    └── keyrings/               # Linux Keyring 凭据库（持久化 agy OAuth 登录态）
 ```
 
 ## 日常使用

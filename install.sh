@@ -477,8 +477,9 @@ prepare_files_and_dirs() {
   data_dir="$(load_env_var AGENT_DATA_DIR "$DEFAULT_DATA_DIR")"
 
   ensure_dir_writable "$data_dir"
-  mkdir -p "${data_dir}/codex" "${data_dir}/gemini" "${host_home}/.config/gh"
-  ok "持久化目录就绪：${data_dir}/{codex,gemini}"
+  mkdir -p "${data_dir}/codex" "${data_dir}/gemini" "${data_dir}/keyrings" "${host_home}/.config/gh"
+  chmod 700 "${data_dir}/keyrings" 2>/dev/null || true
+  ok "持久化目录就绪：${data_dir}/{codex,gemini,keyrings}"
 }
 
 install_cli_binary() {

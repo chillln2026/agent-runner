@@ -20,6 +20,7 @@ x-agent-base: &agent-base
     - "${WORKSPACE_DIR:-.}:/workspace"
     - "${AGENT_DATA_DIR:-/opt/agent-runner/data}/codex:/root/.codex"
     - "${AGENT_DATA_DIR:-/opt/agent-runner/data}/gemini:/root/.gemini"
+    - "${AGENT_DATA_DIR:-/opt/agent-runner/data}/keyrings:/root/.local/share/keyrings"
     - "${HOST_HOME:-/root}/.gitconfig:/root/.gitconfig:ro"
     - "${HOST_HOME:-/root}/.git-credentials:/root/.git-credentials:ro"
     - "${HOST_HOME:-/root}/.config/gh:/root/.config/gh:ro"
@@ -36,15 +37,15 @@ x-agent-base: &agent-base
 services:
   codex:
     <<: *agent-base
-    entrypoint: ["codex", "--sandbox", "danger-full-access"]
+    entrypoint: ["/usr/local/bin/agent-entrypoint.sh", "codex", "--sandbox", "danger-full-access"]
 
   agy:
     <<: *agent-base
-    entrypoint: ["agy", "--dangerously-skip-permissions"]
+    entrypoint: ["/usr/local/bin/agent-entrypoint.sh", "agy", "--dangerously-skip-permissions"]
 
   shell:
     <<: *agent-base
-    entrypoint: ["bash"]
+    entrypoint: ["/usr/local/bin/agent-entrypoint.sh", "bash"]
 
 volumes:
   go-pkg-cache:
